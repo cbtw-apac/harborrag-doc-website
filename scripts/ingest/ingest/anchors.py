@@ -12,6 +12,7 @@ import html
 import re
 import unicodedata
 
+from ingest.fences import in_code_block
 from ingest.frontmatter import H1_RE
 
 #: ATX heading ``## Text`` (up to 3 leading spaces, optional closing ``#``s).
@@ -22,11 +23,6 @@ BLOCKQUOTE_RE = re.compile(r"^(?: {0,3}>[ \t]?)+")
 EXPLICIT_ID_RE = re.compile(r"\s*\{#(?P<id>[^}\s]+)\}\s*$")
 #: ``<a id="x">`` / ``<span id='x'>`` in raw HTML.
 HTML_ID_RE = re.compile(r"""<[A-Za-z][^>]*?\sid=(?P<q>["'])(?P<id>[^"']+)(?P=q)""")
-
-#: Opening fence: 3+ backticks or tildes; a backtick fence's info string has no backtick.
-FENCE_OPEN_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}(?!.*`)|~{3,})")
-#: Closing fence: only the fence characters, optionally followed by spaces.
-FENCE_CLOSE_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})[ \t]*$")
 
 #: Inline code span: the same run of backticks opens and closes it.
 CODE_SPAN_RE = re.compile(r"(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)")
@@ -106,19 +102,11 @@ def page_anchors(body: str) -> set[str]:
     """
     anchors: set[str] = set()
     occurrences: dict[str, int] = {}
-    fence = ""  # the opening fence while inside a code block, "" outside
     title_skipped = False
 
-    for line in body.splitlines():
-        if fence:
-            close = FENCE_CLOSE_RE.match(line)
-            if close and close["fence"][0] == fence[0] and len(close["fence"]) >= len(fence):
-                fence = ""
-            continue
-
-        opening = FENCE_OPEN_RE.match(line)
-        if opening:
-            fence = opening["fence"]
+    lines = body.splitlines()
+    for line, in_code in zip(lines, in_code_block(lines), strict=True):
+        if in_code:
             continue
 
         anchors.update(m["id"] for m in HTML_ID_RE.finditer(line))

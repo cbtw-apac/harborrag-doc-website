@@ -431,3 +431,21 @@ def test_rewrite_link_without_anchor_index_keeps_old_behaviour():
     assert _rewrite("docs/users/chat/README.md", "../configuration/README.md#anything") == (
         "../configuration/README.md#anything"
     )
+
+
+def test_rewrite_links_checks_links_after_nested_fences():
+    # A 4-backtick example containing a 3-backtick fence, then a tilde block
+    # containing a stray "```": the links after them are prose and must be checked.
+    body = (
+        "# Guide\n\n"
+        "## Usage\n\n"
+        "````md\n```bash\n[skipped](#in-code)\n```\n````\n\n"
+        "~~~text\n```\n~~~\n\n"
+        "[ok](#usage) [bad](#nope)\n"
+    )
+    docs = [_doc("docs/users/guide.md", body)]
+
+    with pytest.raises(BrokenLinksError) as exc:
+        apply_links(docs, mapping={}, source_root=NO_ROOT)
+
+    assert [(b.link, b.line) for b in exc.value.broken] == [("#nope", 15)]

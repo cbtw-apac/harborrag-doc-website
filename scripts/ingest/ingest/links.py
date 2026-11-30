@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote
 
 from ingest.anchors import page_anchors
-from ingest.frontmatter import FENCE_RE
+from ingest.fences import in_code_block
 from ingest.models import Doc
 
 REPOSITORY_URL = "https://github.com/cbtw-apac/HarborRAG"
@@ -256,8 +256,8 @@ def rewrite_links(
 
     Covers Markdown links/images and the ``src`` / ``srcset`` of raw HTML
     (``<img>``, ``<picture><source>``), whose values are always images.
-    Lines inside fenced code blocks are left alone (same fence tracking as
-    ``frontmatter._paragraphs``). A broken link is kept unchanged in the body.
+    Lines inside fenced code blocks are left alone (``fences.in_code_block``:
+    nested fences of different length or character are handled). A broken link is kept unchanged in the body.
     """
     broken: list[BrokenLink] = []
     source_path = PurePosixPath(doc.source_path.as_posix())
@@ -301,12 +301,9 @@ def rewrite_links(
 
     doc_lines = doc.body.splitlines(keepends=True)
     new_lines = []
-    in_fence = False
-    for line_no, line in enumerate(doc_lines, start=1):
-        if FENCE_RE.match(line):
-            in_fence = not in_fence
-
-        if not in_fence:
+    code_mask = in_code_block(doc_lines)
+    for line_no, line in enumerate(doc_lines, start=1):  # line_no is read by _rewrite
+        if not code_mask[line_no - 1]:
             line = LINK_RE.sub(_sub, line)
             line = HTML_ATTR_RE.sub(_sub_attr, line)
 
