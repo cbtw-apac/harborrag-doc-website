@@ -397,14 +397,34 @@ def test_apply_links_checks_same_page_anchor():
     assert exc.value.broken[0].reason == "broken anchor"
 
 
-def test_apply_links_ignores_anchor_on_github_and_absolute_targets(tmp_path):
+def test_apply_links_ignores_anchor_on_github_target(tmp_path):
     (tmp_path / "config").mkdir()
     (tmp_path / "config" / "x.yaml").write_text("a: 1\n")
-    docs = [
-        _doc("docs/users/guide.md", "[a](../../config/x.yaml#L3) [b](../../CONTRIBUTING.md#x)\n")
-    ]
+    guide = _doc("docs/users/guide.md", "[a](../../config/x.yaml#L3)\n")
 
-    apply_links(docs, mapping=MAPPING, source_root=tmp_path)  # nothing to check against
+    apply_links([guide], mapping={}, source_root=tmp_path)
+
+    # Docusaurus does not check anchors on external URLs, so neither do we.
+    assert guide.body == "[a](https://github.com/cbtw-apac/HarborRAG/blob/main/config/x.yaml#L3)\n"
+
+
+def test_apply_links_ignores_anchor_on_absolute_mapping_target():
+    # The bridged page *is* ingested (so it is in the anchor index) and has no
+    # "#not-a-heading"; the link still passes because its mapping value is an
+    # absolute "/docs/..." route, which the index is not keyed by.
+    contributing = Doc(
+        source_path=Path("CONTRIBUTING.md"),
+        target_path=Path("project/contributing.md"),
+        title="",
+        body="# Contributing\n\n## Setup\n",
+        frontmatter={},
+    )
+    guide = _doc("docs/users/guide.md", "[b](../../CONTRIBUTING.md#not-a-heading)\n")
+    mapping = {Path("CONTRIBUTING.md"): "/docs/project/contributing"}
+
+    apply_links([contributing, guide], mapping=mapping, source_root=NO_ROOT)
+
+    assert guide.body == "[b](/docs/project/contributing#not-a-heading)\n"
 
 
 def test_rewrite_link_without_anchor_index_keeps_old_behaviour():
