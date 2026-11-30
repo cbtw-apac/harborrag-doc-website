@@ -39,8 +39,10 @@ class BrokenLink:
         where = f"{self.source_path}:{self.line}" if self.line else f"{self.source_path}"
         return f"{where}: {self.reason} {self.link}"
 
+
 #: ``{target path (docs-dir relative, POSIX): anchor ids}``, see ``build_anchor_index``.
 AnchorIndex = dict[str, set[str]]
+
 
 def build_anchor_index(docs: list[Doc]) -> AnchorIndex:
     """Return the anchors of every page, keyed by ``Doc.target_path``.
@@ -65,6 +67,7 @@ def anchor_ok(anchor: str, *, target: str, anchors: AnchorIndex | None) -> bool:
     fragment = anchor[1:]
     page = anchors[target]
     return fragment in page or unquote(fragment) in page
+
 
 class BrokenLinksError(Exception):
     """Raised once with every broken link, so a single run lists them all."""
@@ -259,7 +262,7 @@ def rewrite_links(
     broken: list[BrokenLink] = []
     source_path = PurePosixPath(doc.source_path.as_posix())
     line_no = 0
-    
+
     def _rewrite(target: str, *, image: bool) -> str | None:
         reason = ["broken link"]
 
