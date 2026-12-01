@@ -7,7 +7,7 @@ import { versions, syncState } from "./src/lib/syncState";
 import prismTheme from "./src/lib/prismTheme";
 import rehypeTableScroll from "./src/lib/rehypeTableScroll";
 
-const BASE_URL = "/harborrag-doc-website/"; // change once we map "harborrag.net"
+const BASE_URL = "/";
 const latest = versions[0]; // string | undefined until the first stable sync
 
 // Explicit tuple return type: without it TS infers (string | {...})[] and Object.fromEntries rejects it.
@@ -31,7 +31,7 @@ const config: Config = {
   tagline: "Open-source RAG framework",
   favicon: "img/favicon.ico",
 
-  url: "https://cbtw-apac.github.io",
+  url: "https://docs.harborrag.net",
   baseUrl: BASE_URL,
   organizationName: "cbtw-apac",
   projectName: "harborrag-doc-website",
