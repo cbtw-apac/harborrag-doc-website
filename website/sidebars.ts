@@ -9,6 +9,11 @@ export default {
       "items": [
         {
           "type": "doc",
+          "id": "getting-started/quick-start",
+          "label": "Quick Start"
+        },
+        {
+          "type": "doc",
           "id": "getting-started/README",
           "label": "Getting Started"
         },
@@ -21,11 +26,6 @@ export default {
           "type": "doc",
           "id": "getting-started/installation",
           "label": "Installation"
-        },
-        {
-          "type": "doc",
-          "id": "getting-started/quick-start",
-          "label": "Quick Start"
         }
       ]
     },
@@ -37,6 +37,21 @@ export default {
           "type": "doc",
           "id": "users/README",
           "label": "User Documentation"
+        },
+        {
+          "type": "doc",
+          "id": "users/connections",
+          "label": "Connections"
+        },
+        {
+          "type": "doc",
+          "id": "users/ingestion-modes",
+          "label": "Ingestion Modes"
+        },
+        {
+          "type": "doc",
+          "id": "users/scheduled-ingestion",
+          "label": "Scheduled Ingestion"
         },
         {
           "type": "category",
@@ -65,29 +80,30 @@ export default {
         },
         {
           "type": "doc",
-          "id": "users/connections",
-          "label": "Connections"
-        },
-        {
-          "type": "doc",
-          "id": "users/ingestion-modes",
-          "label": "Ingestion Modes"
-        },
-        {
-          "type": "doc",
-          "id": "users/scheduled-ingestion",
-          "label": "Scheduled Ingestion"
-        },
-        {
-          "type": "doc",
           "id": "users/python-sdk/README",
           "label": "Python SDK"
         },
         {
-          "type": "doc",
-          "id": "users/cli-reference/README",
-          "label": "CLI Reference"
-        },
+          "type": "category",
+          "label": "CLI Reference",
+          "link": {
+            "type": "doc",
+            "id": "users/cli-reference/README"
+          },
+          "items": [
+            {
+              "type": "doc",
+              "id": "users/cli-reference/commands",
+              "label": "CLI Command Reference"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Configuration",
+      "items": [
         {
           "type": "category",
           "label": "Configuration",
@@ -137,31 +153,83 @@ export default {
               "label": "Tenant and Workspace Status"
             }
           ]
-        },
+        }
+      ]
+    },
+    {
+      "type": "category",
+      "label": "MCP guides",
+      "items": [
         {
           "type": "category",
-          "label": "MCP Tools",
+          "label": "MCP Quick Start",
           "link": {
             "type": "doc",
-            "id": "users/detailed-guides/mcp-server/README"
+            "id": "users/detailed-guides/mcp-server/setup-and-integration"
           },
           "items": [
             {
               "type": "doc",
-              "id": "users/detailed-guides/mcp-server/setup-and-integration",
-              "label": "MCP Setup and Integration"
+              "id": "users/detailed-guides/mcp-server/clients",
+              "label": "Connect an MCP Client"
+            },
+            {
+              "type": "doc",
+              "id": "users/detailed-guides/mcp-server/README",
+              "label": "MCP Tools"
+            },
+            {
+              "type": "doc",
+              "id": "users/detailed-guides/mcp-server/search-and-explorer",
+              "label": "Search with MCP and HarborRAG Explorer"
+            },
+            {
+              "type": "doc",
+              "id": "users/detailed-guides/mcp-server/tool-configuration",
+              "label": "Configure MCP Tools"
+            },
+            {
+              "type": "doc",
+              "id": "users/detailed-guides/mcp-server/server-operations",
+              "label": "Operate the MCP Server"
             }
           ]
-        },
+        }
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Troubleshoot and upgrade",
+      "items": [
         {
           "type": "doc",
           "id": "users/troubleshooting/README",
           "label": "Troubleshooting"
         },
         {
-          "type": "doc",
-          "id": "users/upgrading",
-          "label": "Upgrading"
+          "type": "category",
+          "label": "Upgrading",
+          "link": {
+            "type": "doc",
+            "id": "users/upgrading/README"
+          },
+          "items": [
+            {
+              "type": "doc",
+              "id": "users/upgrading/2.0.0",
+              "label": "Upgrade to 2.0.0"
+            },
+            {
+              "type": "doc",
+              "id": "users/upgrading/2.0.0-reference",
+              "label": "2.0.0 Upgrade Reference"
+            },
+            {
+              "type": "doc",
+              "id": "users/upgrading/2.0.0a2",
+              "label": "Upgrade to 2.0.0a2"
+            }
+          ]
         }
       ]
     },
@@ -206,6 +274,11 @@ export default {
               "type": "doc",
               "id": "developers/architecture/projection-rebuild",
               "label": "Projection Rebuild"
+            },
+            {
+              "type": "doc",
+              "id": "developers/architecture/tenant-isolation",
+              "label": "Tenant Isolation"
             }
           ]
         },
