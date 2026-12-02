@@ -15,16 +15,11 @@ It uses ports and adapters, so source systems, document formats, model providers
 backends and operator surfaces can change independently. This page explains what is built
 today and why the code is split the way it is.
 
-The first public alpha release is **HarborRAG 2.0.0 Alpha 1** (Python package version
-`2.0.0a1`), dated August 27, 2026. The latest published release is **HarborRAG 2.0.0
-Alpha 2** (`2.0.0a2`), dated October 26, 2026. These docs describe the repository's current
-code, which has changed since 2.0.0a2; the [changelog](../project/changelog.md) lists what changed
-in each release and since the last one.
+These docs describe HarborRAG 2.0.0. If you run 2.0.0a2, follow the
+[upgrade guide](../users/upgrading/2.0.0.md). For changes by release, see the
+[changelog](../project/changelog.md).
 
 ## Capability status
-
-HarborRAG is under active alpha development. The distinction between implemented adapters and
-the default application path matters:
 
 | Layer | Status |
 | --- | --- |
@@ -34,7 +29,7 @@ the default application path matters:
 | Model adapters | Implemented chat, embedding and reranking clients with validation, routing, retries, caching, budgets and telemetry boundaries |
 | Repository adapters | Implemented backends for Qdrant, FalkorDB, Redis, PostgreSQL, SQLite, S3, filesystem and memory |
 | Engine and runtime | Postgres-authoritative ingestion, durable Temporal workflows, immutable artifacts, hybrid vector projection, graph projection, retrieval, chat orchestration, stored prompts and production dependency composition are implemented |
-| CLI | Run from a repository checkout: health checks (`doctor`), MCP reader keys (`auth`), runtime settings import and export (`config`), one-shot chat, retrieval, inline and Temporal-backed ingestion (`ingest`), connection management (`source`) and graph-build operations (`topology`); see the [CLI reference](../users/cli-reference/README.md) |
+| CLI | Run from a repository checkout, calling the same operations as the HTTP API: projects, connections, Temporal-backed and inline ingestion runs, the failure inbox, runtime settings (`settings`, including `settings import` and `export`) and one-shot chat, plus health checks (`doctor`) and MCP reader keys (`auth`); see the [CLI reference](../users/cli-reference/README.md) |
 | HTTP API | FastAPI factory serving a public `/v1` contract (chat, connections, ingestions, failures, projects and runtime settings), root `/healthz` and `/readyz` probes, and Prometheus metrics on a separate ops port |
 | MCP | Audited, policy-bounded FastMCP transport exposing eleven read-only evidence, source and graph tools over stdio or bearer-authenticated loopback HTTP, with a local status and configuration UI; see [MCP Tools](../users/detailed-guides/mcp-server/README.md) |
 | Temporal deployment | PostgreSQL-backed local development stack; production deployment remains application and operator work |

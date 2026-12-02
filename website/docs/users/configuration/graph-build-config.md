@@ -1,38 +1,28 @@
 ---
 title: Graph Build Configuration
-description: 'Besides vectors, HarborRAG builds a knowledge graph from what it ingests:
-  nodes for documents, sections and the entities an LLM extracts, linked by typed…'
+description: 'config/graph/build.yaml controls how HarborRAG builds its knowledge
+  graph of documents, sections and LLM-extracted entities: runtime limits, parent-node…'
 custom_edit_url: https://github.com/cbtw-apac/HarborRAG/edit/main/docs/users/configuration/graph-build-config.md
 source_path: docs/users/configuration/graph-build-config.md
 ---
 
-Besides vectors, HarborRAG builds a knowledge graph from what it ingests: nodes for
-documents, sections and the entities an LLM extracts, linked by typed relations.
-[`config/graph/build.yaml`](https://github.com/cbtw-apac/HarborRAG/blob/main/config/graph/build.yaml) decides how that graph is
-built: runtime limits, summaries of parent nodes, the extraction vocabularies
-(ontologies) and the policy of each tenant.
+[`config/graph/build.yaml`](https://github.com/cbtw-apac/HarborRAG/blob/main/config/graph/build.yaml) controls how HarborRAG
+builds its knowledge graph of documents, sections and LLM-extracted entities: runtime
+limits, parent-node summaries, extraction vocabularies (ontologies) and tenant policy.
+The file is optional. The runtime reads it from `HARBORRAG_GRAPH_BUILD_CONFIG_PATH`
+(default `config/graph/build.yaml`). If that is unset and the file is missing, built-in
+defaults apply, and they make no LLM calls. A set path that does not exist is an error.
 
-The runtime reads the file from `HARBORRAG_GRAPH_BUILD_CONFIG_PATH` (default
-`config/graph/build.yaml`). When that variable is unset and the file is missing, the
-built-in defaults apply, and they make no LLM calls. An explicitly set path that does
-not exist is an error.
-
-## Check the file
-
-Validate the file and print its effective values, including every key this page
-leaves out:
-
-```bash
-harborrag topology config validate
-```
-
-The output is one JSON envelope that starts with `{"ok": true, "data": {"runtime": {…`.
-`--path` checks another file. `harborrag topology config apply` writes the tenant and
-source policy to the control database.
+> **No operator entry point yet.** The CLI, HTTP API and MCP tools do not apply this
+> file; nothing calls the runtime functions that write its policy to the control
+> database (`harborrag_runtime/topology/operations.py`). Per-tenant graph settings live
+> only in its `tenants:` blocks, not in runtime settings, so `harborrag settings import`
+> and `/v1/admin/settings` do not change them.
 
 ## File layout
 
-The shipped file:
+The shipped file. Quote money values to keep their exact decimal value; unknown and
+duplicate keys are rejected at load time.
 
 ```yaml
 runtime:
@@ -40,7 +30,6 @@ runtime:
   llm_operation_cost_usd: "0.01"
   derived:
     enabled: true
-
 summarization:
   enabled: false
   task_queue: harborrag-summaries
@@ -54,7 +43,6 @@ summarization:
     max_children_per_call: 8
     max_bytes_per_call: 24000
     max_tokens_per_call: 6000
-
 tenants:
   - tenant_id: DEFAULT
     mode: llm
@@ -66,14 +54,10 @@ tenants:
       - source_scope_id: harborrag-docs
 ```
 
-Quote money values so they keep their exact decimal value. Unknown and duplicate keys
-are rejected at load time.
-
 ## Tenants and sources
 
-Each `tenants` entry sets the graph policy of one tenant and of its sources. A source
-is named by its source scope ID, the stable ID of the content one ingestion source
-covers (`--source-scope-id` on `harborrag ingest run`).
+Each `tenants` entry sets the graph policy of one tenant and its sources. A source is
+named by its source scope ID, the stable ID of the content one ingestion source covers.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -88,9 +72,8 @@ covers (`--source-scope-id` on `harborrag ingest run`).
 | `sources[].enabled` | `true` | Build the graph for this source |
 | `sources[].model` | `primary` | Logical chat model of `config/models/models.yaml` used for extraction |
 | `sources[].ontology` | none | Ontology name from `ontologies:` ([Extraction vocabularies](#extraction-vocabularies)) |
+| Facets | none | Filterable facts of an entity card, also declared per source ([Facets](../detailed-guides/mcp-server/search-and-explorer.md#facets-the-filterable-part-of-a-card)) |
 
-Facets, the filterable facts of an entity card, are also declared per source; see
-[Facets](../detailed-guides/mcp-server/setup-and-integration.md#facets-the-filterable-part-of-a-card).
 
 ## Summarization
 
@@ -107,18 +90,15 @@ Facets, the filterable facts of an entity card, are also declared per source; se
 
 ## Extraction vocabularies
 
-An ontology is the closed set of entity types and relation predicates the LLM may
-emit. It is compiled into the structured-output JSON schema as literal enums, so the
-model cannot return a type the file does not list.
-[`config/graph/ontologies/example.yaml`](https://github.com/cbtw-apac/HarborRAG/blob/main/config/graph/ontologies/example.yaml)
-is a worked example. The shipped `build.yaml` selects none. To use one, name it under
-`ontologies:`, with a path relative to `build.yaml`, and select it on a source with
-`ontology:`:
+An ontology is the closed set of entity types and relation predicates the LLM may emit.
+It becomes literal enums in the structured-output JSON schema, so the model cannot return
+an unlisted type. The shipped `build.yaml` selects none. To use one, such as
+[`config/graph/ontologies/example.yaml`](https://github.com/cbtw-apac/HarborRAG/blob/main/config/graph/ontologies/example.yaml),
+name it under `ontologies:` (relative to `build.yaml`) and set `ontology:` on a source:
 
 ```yaml
 ontologies:
   example: ontologies/example.yaml
-
 tenants:
   - tenant_id: DEFAULT
     mode: llm
@@ -127,10 +107,18 @@ tenants:
         ontology: example
 ```
 
-A source that names an ontology missing from `ontologies:` fails validation. Changing
-an ontology changes the extraction profile fingerprint, so the affected documents are
+A source that names an ontology missing from `ontologies:` fails validation. Changing an
+ontology changes the extraction profile fingerprint, so the affected documents are
 extracted again instead of mixing two vocabularies.
 
-Per-tenant graph settings live only in the `tenants:` blocks of `config/graph/build.yaml`;
-they are not runtime settings, so `harborrag config import` and `/v1/admin/settings` do not
-change them.
+## Check the file
+
+Load the file with the runtime's own loader, from the root of a repository checkout:
+
+```bash
+uv run python -c "from harborrag_runtime.config import load_graph_build_config as load; print([t.tenant_id for t in load('config/graph/build.yaml').tenants])"
+```
+
+For the shipped file it prints `['DEFAULT']`; pass another path to check another file.
+An invalid file raises `GraphBuildConfigurationError`, naming the file and each failing
+key with its problem, such as `runtime.bogus_key` and `Extra inputs are not permitted`.

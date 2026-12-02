@@ -20,7 +20,7 @@ Each package tests its own behaviour:
 tests/                                repository-wide and website tests
 packages/harborrag-core/tests/        core contracts and schemas
 packages/harborrag-adapters/tests/    connectors, parsers, models, repositories
-packages/harborrag-engine/tests/      engine policy, tools and utilities
+packages/harborrag-engine/tests/      engine policy, tools, utilities and retrieval
 packages/harborrag-memory/tests/      conversation memory
 packages/harborrag-runtime/tests/     config loaders and runtime boundaries
 packages/harborrag-app/tests/         CLI, HTTP and app boundaries
@@ -28,15 +28,28 @@ packages/harborrag-mcp-server/tests/  MCP boundaries
 packages/harborrag/tests/             meta-package exports
 ```
 
+A test sits in the lowest package whose code it imports. The retrieval tests that need only
+core and engine are in `packages/harborrag-engine/tests/retrieval/`, and the in-memory fakes
+they share ship in `harborrag_engine.testing.retrieval_fakes`, so the runtime tests that
+also need those fakes import them from there. A fake that needs the runtime or an adapter
+stays in that package's test support.
+
 ## Run the tests
+
+Install the [development tools](../checkout-quick-start.md#1-install-the-development-tools),
+then run the default suite from the checkout root:
 
 ```bash
 uv run pytest
-uv run make test
-uv run make test-package PACKAGE=harborrag-adapters
-uv run make coverage
-uv run make coverage-html
 ```
+
+| Goal | Command |
+| --- | --- |
+| Run one package's suite | `uv run make test-package PACKAGE=harborrag-adapters` |
+| Check the coverage gate | `uv run make coverage` |
+| Generate a browsable coverage report | `uv run make coverage-html` |
+
+For live dependencies, use the [opt-in smoke checks](#real-system-smoke-checks).
 
 By default pytest deselects tests marked `integration`, `e2e` or `smoke`, and runs on eight
 [pytest-xdist](https://pytest-xdist.readthedocs.io/en/stable/) workers. Pass `-n 0` to run
