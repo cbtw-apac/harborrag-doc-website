@@ -1,6 +1,6 @@
 # HarborRAG documentation website
 
-Source for **https://cbtw-apac.github.io/harborrag-doc-website/** - the public documentation site for [HarborRAG](https://github.com/cbtw-apac/HarborRAG).
+Source for **https://docs.harborrag.net/** - the public documentation site for [HarborRAG](https://github.com/cbtw-apac/HarborRAG).
 
 > **Content is not authored here.** Every page under `website/docs/` and `website/versioned_docs/` is synced automatically from [`cbtw-apac/HarborRAG/docs`](https://github.com/cbtw-apac/HarborRAG/tree/main/docs). To fix or add documentation, open a pull request there. Pull requests that edit synced content in this repository will be closed.
 
