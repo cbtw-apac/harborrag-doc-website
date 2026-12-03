@@ -43,6 +43,7 @@ orchestration and public interfaces. Keeping them separate gives three practical
 - provider SDKs do not leak into domain contracts or orchestration;
 - most behaviour can be tested without live credentials or services;
 - applications can choose providers independently for each capability family.
+- applications can choose providers independently for each capability family.
 
 CI checks the package dependency direction. See
 [Architecture](../developers/architecture/README.md) for the exact graph.
