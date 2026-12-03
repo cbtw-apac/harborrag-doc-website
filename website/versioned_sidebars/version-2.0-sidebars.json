@@ -1,0 +1,377 @@
+{
+  "docs": [
+    {
+      "type": "category",
+      "label": "Getting started",
+      "items": [
+        {
+          "type": "doc",
+          "id": "getting-started/quick-start",
+          "label": "Quick Start"
+        },
+        {
+          "type": "doc",
+          "id": "getting-started/README",
+          "label": "Getting Started"
+        },
+        {
+          "type": "doc",
+          "id": "getting-started/what-is-harborrag",
+          "label": "What is HarborRAG?"
+        },
+        {
+          "type": "doc",
+          "id": "getting-started/installation",
+          "label": "Installation"
+        }
+      ]
+    },
+    {
+      "type": "category",
+      "label": "User guides",
+      "items": [
+        {
+          "type": "doc",
+          "id": "users/README",
+          "label": "User Documentation"
+        },
+        {
+          "type": "doc",
+          "id": "users/connections",
+          "label": "Connections"
+        },
+        {
+          "type": "doc",
+          "id": "users/ingestion-modes",
+          "label": "Ingestion Modes"
+        },
+        {
+          "type": "doc",
+          "id": "users/scheduled-ingestion",
+          "label": "Scheduled Ingestion"
+        },
+        {
+          "type": "category",
+          "label": "Chat",
+          "link": {
+            "type": "doc",
+            "id": "users/chat/README"
+          },
+          "items": [
+            {
+              "type": "doc",
+              "id": "users/chat/models",
+              "label": "Chat Models"
+            },
+            {
+              "type": "doc",
+              "id": "users/chat/memory",
+              "label": "Conversation Memory"
+            },
+            {
+              "type": "doc",
+              "id": "users/chat/limits",
+              "label": "Limits and Accounting"
+            }
+          ]
+        },
+        {
+          "type": "doc",
+          "id": "users/python-sdk/README",
+          "label": "Python SDK"
+        },
+        {
+          "type": "category",
+          "label": "CLI Reference",
+          "link": {
+            "type": "doc",
+            "id": "users/cli-reference/README"
+          },
+          "items": [
+            {
+              "type": "doc",
+              "id": "users/cli-reference/commands",
+              "label": "CLI Command Reference"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Configuration",
+      "items": [
+        {
+          "type": "category",
+          "label": "Configuration",
+          "link": {
+            "type": "doc",
+            "id": "users/configuration/README"
+          },
+          "items": [
+            {
+              "type": "doc",
+              "id": "users/configuration/connector-config",
+              "label": "Connector Configuration"
+            },
+            {
+              "type": "doc",
+              "id": "users/configuration/parser-config",
+              "label": "Parser Configuration"
+            },
+            {
+              "type": "doc",
+              "id": "users/configuration/chunking-config",
+              "label": "Chunking Configuration"
+            },
+            {
+              "type": "doc",
+              "id": "users/configuration/graph-build-config",
+              "label": "Graph Build Configuration"
+            },
+            {
+              "type": "doc",
+              "id": "users/configuration/model-config",
+              "label": "Model Configuration"
+            },
+            {
+              "type": "doc",
+              "id": "users/configuration/runtime-settings",
+              "label": "Runtime Settings"
+            },
+            {
+              "type": "doc",
+              "id": "users/configuration/config-file-reference",
+              "label": "Engine Configuration"
+            },
+            {
+              "type": "doc",
+              "id": "users/configuration/workspace-mode",
+              "label": "Tenant and Workspace Status"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "category",
+      "label": "MCP guides",
+      "items": [
+        {
+          "type": "category",
+          "label": "MCP Quick Start",
+          "link": {
+            "type": "doc",
+            "id": "users/detailed-guides/mcp-server/setup-and-integration"
+          },
+          "items": [
+            {
+              "type": "doc",
+              "id": "users/detailed-guides/mcp-server/clients",
+              "label": "Connect an MCP Client"
+            },
+            {
+              "type": "doc",
+              "id": "users/detailed-guides/mcp-server/README",
+              "label": "MCP Tools"
+            },
+            {
+              "type": "doc",
+              "id": "users/detailed-guides/mcp-server/search-and-explorer",
+              "label": "Search with MCP and HarborRAG Explorer"
+            },
+            {
+              "type": "doc",
+              "id": "users/detailed-guides/mcp-server/tool-configuration",
+              "label": "Configure MCP Tools"
+            },
+            {
+              "type": "doc",
+              "id": "users/detailed-guides/mcp-server/server-operations",
+              "label": "Operate the MCP Server"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Troubleshoot and upgrade",
+      "items": [
+        {
+          "type": "doc",
+          "id": "users/troubleshooting/README",
+          "label": "Troubleshooting"
+        },
+        {
+          "type": "category",
+          "label": "Upgrading",
+          "link": {
+            "type": "doc",
+            "id": "users/upgrading/README"
+          },
+          "items": [
+            {
+              "type": "doc",
+              "id": "users/upgrading/2.0.0",
+              "label": "Upgrade to 2.0.0"
+            },
+            {
+              "type": "doc",
+              "id": "users/upgrading/2.0.0-reference",
+              "label": "2.0.0 Upgrade Reference"
+            },
+            {
+              "type": "doc",
+              "id": "users/upgrading/2.0.0a2",
+              "label": "Upgrade to 2.0.0a2"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Developer guides",
+      "items": [
+        {
+          "type": "category",
+          "label": "Developer Documentation",
+          "link": {
+            "type": "doc",
+            "id": "developers/README"
+          },
+          "items": [
+            {
+              "type": "doc",
+              "id": "developers/checkout-quick-start",
+              "label": "Running HarborRAG from a checkout"
+            }
+          ]
+        },
+        {
+          "type": "category",
+          "label": "Architecture",
+          "link": {
+            "type": "doc",
+            "id": "developers/architecture/README"
+          },
+          "items": [
+            {
+              "type": "doc",
+              "id": "developers/architecture/data-lifecycle",
+              "label": "Data Lifecycle"
+            },
+            {
+              "type": "doc",
+              "id": "developers/architecture/runtime-reliability",
+              "label": "Runtime Reliability"
+            },
+            {
+              "type": "doc",
+              "id": "developers/architecture/projection-rebuild",
+              "label": "Projection Rebuild"
+            },
+            {
+              "type": "doc",
+              "id": "developers/architecture/tenant-isolation",
+              "label": "Tenant Isolation"
+            }
+          ]
+        },
+        {
+          "type": "doc",
+          "id": "developers/extending/README",
+          "label": "Extending HarborRAG"
+        },
+        {
+          "type": "doc",
+          "id": "developers/testing/README",
+          "label": "Testing"
+        },
+        {
+          "type": "doc",
+          "id": "developers/deployment/README",
+          "label": "Deployment"
+        },
+        {
+          "type": "doc",
+          "id": "developers/release-process",
+          "label": "Release Process"
+        },
+        {
+          "type": "doc",
+          "id": "developers/publication-guidelines",
+          "label": "Open-Source Publication Guidelines"
+        }
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Package reference",
+      "items": [
+        {
+          "type": "doc",
+          "id": "packages/harborrag",
+          "label": "harborrag"
+        },
+        {
+          "type": "doc",
+          "id": "packages/harborrag-core",
+          "label": "harborrag-core"
+        },
+        {
+          "type": "doc",
+          "id": "packages/harborrag-adapters",
+          "label": "harborrag-adapters"
+        },
+        {
+          "type": "doc",
+          "id": "packages/harborrag-engine",
+          "label": "harborrag-engine"
+        },
+        {
+          "type": "doc",
+          "id": "packages/harborrag-runtime",
+          "label": "harborrag-runtime"
+        },
+        {
+          "type": "doc",
+          "id": "packages/harborrag-app",
+          "label": "harborrag-app"
+        },
+        {
+          "type": "doc",
+          "id": "packages/harborrag-mcp-server",
+          "label": "harborrag-mcp-server"
+        }
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Project",
+      "items": [
+        {
+          "type": "doc",
+          "id": "project/contributing",
+          "label": "Contributing"
+        },
+        {
+          "type": "doc",
+          "id": "project/security",
+          "label": "Security"
+        },
+        {
+          "type": "doc",
+          "id": "project/changelog",
+          "label": "Changelog"
+        },
+        {
+          "type": "link",
+          "label": "License",
+          "href": "https://github.com/cbtw-apac/HarborRAG/blob/main/LICENSE"
+        }
+      ]
+    }
+  ]
+}
