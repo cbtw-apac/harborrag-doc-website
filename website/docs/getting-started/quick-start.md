@@ -25,6 +25,7 @@ its model names. Allow about 1 GB for the Python packages and several GB for Doc
 | [Docker Engine with Compose 2.24 or later](https://docs.docker.com/get-started/get-docker/) | Runs HarborRAG's services in containers | `docker compose version` |
 | OpenSSL | The setup script uses it to generate keys. macOS and most Linux distributions include it | `openssl version` |
 | curl | Checks that the stack is ready | `curl --version` |
+| test | Checks that the stack is ready | `curl --version` |
 
 <details markdown="1">
 <summary>macOS</summary>

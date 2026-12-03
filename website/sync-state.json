@@ -3,8 +3,8 @@
     "label": "Next",
     "channel": "main",
     "source_ref": "refs/heads/test/docs_dispatch_workflow",
-    "source_sha": "0b1c58155349cc5bcc7543b55b24820539307d32",
-    "synced_at": "2026-12-02T09:19:36Z"
+    "source_sha": "0379d0855e62fdf782180b69b2e65dbfb8ac2784",
+    "synced_at": "2026-12-03T02:53:54Z"
   },
   "versions": {}
 }
