@@ -429,7 +429,22 @@ Tests: two stable ingests (2.0 then 2.1) produce `["2.1","2.0"]`; a third (2.2) 
 
 ### 5.2 First stable snapshot — at the 2.0.0 release
 
-Until then, test the path with `make sync-stable TAG=harborrag-v2.0.0a1` **plus** `--channel stable` forced (the tag is a pre-release, so the real pipeline would route it to `Next`). Verify `/docs/` now routes to `2.0` and `/docs/next/` to `Next`, then `git checkout -- website` to discard the fake snapshot.
+Until then, test the path locally. `make sync-stable TAG=harborrag-v2.0.0a1` does not work: `ingest.py` rejects a pre-release on `--channel stable`, and that tag's pre-rename content fails the branding guard. Instead, snapshot the commit Next is synced from, with an explicit final version:
+
+```bash
+SHA=<current.source_sha from website/sync-state.json>
+git -C ../HarborRAG fetch && git -C ../HarborRAG checkout $SHA
+cd scripts/ingest && uv run ingest.py --source <abs path to HarborRAG> --site ../../website \
+  --channel stable --product-version 2.0.0 --source-ref local-test --source-sha $SHA
+cd ../.. && make build && (cd website && pnpm serve)
+```
+
+Verify `/docs/` routes to `2.0` and `/docs/next/` to `Next`. Optionally ingest `1.9.0` (unmaintained banner) and `2.1.0` (prunes `1.9` with `--keep-minors 2`). Then discard the fake snapshot — `checkout` alone leaves the new folders behind:
+
+```bash
+git checkout -- website && git clean -fd website
+git -C ../HarborRAG switch main
+```
 
 **Phase 5 exit:** release day needs no manual step.
 
@@ -459,12 +474,31 @@ Follow `02_…` §10: set `DOCS_SITE_URL` in HarborRAG; remove `stage-pages`/`de
 | 1.3 Makefile + README | ✅ | `6b94486`; README already written at `552009d` |
 | 1.4 Workflows | ✅ | `dbcd2c8`; actions SHA-pinned from HarborRAG, `pnpm/action-setup` on `@v4`; both pass `actionlint` |
 | 1.5 Settings | ✅ | Pages `build_type: workflow`, `github-pages` env created; squash-only + auto-merge + delete-branch on; ruleset `main — protected` already required `pr-check`; `can_approve_pull_request_reviews: false` |
-| 1.6 First deploy | ☐ | |
-| 2.x Ingest | ☐ | |
-| 3 sync.yml manual | ☐ | needs accounts A/B |
-| 4 dispatch + cron | ☐ | needs HarborRAG admin for secret |
-| 5 versioned snapshots | ☐ | real snapshot at 2.0.0 |
-| 6 landing | ☐ | font licence decision open |
+| 1.6 First deploy | ✅ | |
+| 2.1 Project skeleton | ✅ | Created ingest project skeleton; Configured `pyproject.toml` and dependencies; Implemented CLI argument parser; Added package entrypoint (`ingest.run()`); Added placeholder `run()` implementation in `runner.py`, add `runner.py` to implement the `run()` logic |
+| 2.2 Models and CLI | ✅ | Implemented `models.py` (`Channel` as `StrEnum` instead of `Literal`, `SyncEntry`, `SyncState`, `IngestRequest`, `Doc`); `run()` now takes an `IngestRequest`; CLI: `--product-version auto` via `tomllib`, version↔channel check via `packaging`, `--source-ref`/`--source-sha` optional; added `tests/test_models.py` (JSON round-trip, nullable fields, immutability, defaults) |
+| 2.3 Collect the published set | ✅ | `0017a3c`; relative paths, sorted by `as_posix()`; fixture has negative cases (`NOTES.md`, `packages/not-a-dist/`, `packages/demo/docs/`); real HarborRAG at `237a390c`: 33 docs + 4 root + 8 README + 8 pyproject = 53 |
+| 2.4 Publication and branding guards | ✅ | `publication(source, files, deny)` over `collect()` output, relative-path + line-by-line content match; `deny.txt` = regex per line, `#` comments; `branding` keeps all `check_branding.py` rules + `branding-compat`; `publication` passes on real HarborRAG (`237a390c`); update docstring for `collect.py` file |
+| 2.5 TOC → sidebar | ✅ | `9fa2431`; `toc.py` parses `## Heading` → category, nested `-` items → docs, LICENSE → `{type: 'link'}`; writes `sidebars.ts` (generated header, `export default { docs: [...] }`); unknown link target → error naming the TOC line; bridge-aware resolution added in `55fc851` |
+| 2.6 Frontmatter | ✅ | `012e950`; docs not in TOC are hidden, not put under "Other": `sidebar_class_name: hidden-from-sidebar` + `.hidden-from-sidebar { display: none }` in `custom.css`; exactly one of `sidebar_position` / `sidebar_class_name` per doc; `custom_edit_url`, `source_path`, `source_sha` emitted |
+| 2.7 Link rewriting | ✅ | `d6d0400`; `links.py` keeps doc-to-doc links relative and `.md`-suffixed, `#anchor` preserved, GitHub absolute links unchanged; unmapped relative link → error listing file + link; root/package bridge routes added in `55fc851` |
+| 2.8 Bridge root and package files | ✅ | `55fc851`; `bridge.py`: `README`/`CONTRIBUTING`/`SECURITY`/`CHANGELOG` → `project/{overview,contributing,security,changelog}.md`; `packages/<name>/README.md` → `packages/<name>.md` with facts table from its `pyproject.toml`; `0d4bd0e` trimmed the fixture to minimal files |
+| 2.9 Writer, state, idempotency | ✅ | `96fb919`; `writer.py` builds in a temp dir then swaps into `website/docs/`; writes `sidebars.ts` + `sync-state.json` (`current`); `versions.json` untouched for main/prerelease; same `source_sha` → `no changes`; `--dry-run`, `--force` |
+| 2.10 First real sync | ✅ | Added `mdx.py` (autolinks → Markdown links, void tags self-closed, HTML comments → `{/* */}`, inline code untouched); `--product-version auto` in `make sync-local`/`sync-stable`; navbar Architecture/MCP/Changelog restored by `docId` (version-independent); placeholder `docs/index.md` removed. Synced HarborRAG `217521ac`: 28 docs + 4 project + 8 package pages; 142 tests pass; `pnpm build` green; re-running `make sync-local` → `no changes`. |
+| 3 sync.yml manual | ✅ | `sync.yml` with `workflow_dispatch` (`ref`, `channel`, `force` inputs); resolves the source ref and validates repo, ref and sha, then checks out the HarborRAG full tree, runs `ingest`, and opens a PR when files change; uses two PATs from two different accounts for now (to be replaced by a GitHub App in the next release) |
+| 4 dispatch + cron | ✅ | Enabled `repository_dispatch` (`harborrag-docs-sync`) and nightly `schedule` (`17 18 * * *`, 01:17 Asia/Saigon) in `sync.yml`; dispatch/manual syncs one version from `client_payload`/inputs, now also validating `channel` (`main\|prerelease\|stable`); schedule runs `python -m ingest.discover` (`discover.py`) to compare `sync-state.json` with the tip of main and the newest stable `harborrag-vX.Y.Z` per minor, then reconciles all stale versions in one job and one PR (a failing target is skipped, job fails after the PR step); added `test_discover.py` and `test_reconcile_stale_versions.sh`. |
+| 5.1 Stable channel in the writer | ✅ | `versions.py` (minor, sort, `versions.json` read/render, `plan_versions` retention); `writer.py` stable branch → `versioned_docs/version-X.Y/` + `versioned_sidebars/version-X.Y-sidebars.json`, prune to `--keep-minors`, `sync-state.versions["X.Y"]` with full patch label, patch with unchanged docs still relabels; `toc.render_versioned_sidebars`; stable guard removed from `ingest.py`; `make sync-stable` records `TAG^{commit}` |
+| 5.2 First stable snapshot | 🟡 | Local check ✅ (16 Nov): snapshot from Next's commit `3d8be1c0` with `--product-version 2.0.0` → `version-2.0/`, `versions.json ["2.0"]`, strict build green, `/docs/` → 2.0.0, `/docs/next/` → Next; + 1.9.0 shows the unmaintained banner; + 2.1.0 (keep 2) prunes 1.9 (`/docs/1.9/` 404) and moves 2.0 to `/docs/2.0/` with the unmaintained banner; snapshot discarded. Plan command does not run as written (`harborrag-v2.0.0a1` fails the version/channel check and the branding guard). Real snapshot pending the `harborrag-v2.0.0` release. |
+| 6 UI for docs website | ✅ | Make the new UI match the previously designed HarborRAG website. The new UI additionally includes Docusaurus's built-in table of contents, and the Coverage section is temporarily ignored in the 2.0.0 release. The 6.* rows below list every change made in Phase 6. |
+| 6.1 Design tokens + fonts | ✅ | `css/tokens.css`: `--hr-*` (orange `#ee4823`, text, border, surface) and `--hr-font`/`--hr-font-2`/`--hr-mono` mapped to `--ifm-*`; navbar height 124px (100px below 996px). Fonts Geist, Noto Sans and Source Code Pro (SIL OFL) are self-hosted via `@fontsource/*`, imported in `css/custom.css`, so nothing is loaded from Google Fonts (avoids GDPR risk). |
+| 6.2 Theme config | ✅ | `docusaurus.config.ts`: **light mode only** (`disableSwitch`, `respectPrefersColorScheme: false`); new `social-card.png`, `logo.svg` and favicon; flat, non-collapsible sidebar; breadcrumbs disabled; Prism theme `lib/prismTheme.ts` (palette from HarborRAG's `base.html`); `lib/rehypeTableScroll.ts` wraps Markdown tables in `.table-scroll`; `tsconfig` resets `baseUrl: "."` so `@site/*` resolves correctly |
+| 6.3 Navbar | ✅ | `css/navbar.css`: logo, Overview (`/#overview`, active only on the home page), Documentation (`/documentation`), docs version dropdown (kept from Docusaurus), GitHub, PyPI dropdown (HarborRAG, MCP Server, Core Library) |
+| 6.4 Doc page styling | ✅ | `css/docs.css`: 300px sidebar, doc content, tables, code; `clientModules/numberedSteps.ts` numbers ordered lists and lets a list that follows a code block, table, quote or another list continue the previous count instead of restarting |
+| 6.5 Landing `/` | ✅ | `pages/index.tsx`: Hero → RunIt → GettingStarted → KeyFeatures → Install → Community (`components/home/*`) + `components/Terminal`; content in `data/home.ts`. Fully static |
+| 6.6 Docs hub `/documentation` | ✅ | `pages/documentation.tsx`: `DocsHub/Hero`, `CardGrid`, `QuickActions`; content in `data/docsHub.ts` (groups: Getting Started, Workspace Mode, Features & Guides, MCP Tools, Development) |
+| 6.7 Version-aware DocLink | ✅ | `lib/docPath.ts` `useDocPath(docId)` returns the route in the version the reader picked (or latest); a version without the page → undefined; `components/DocLink` uses this hook |
+| 6.8 Footer + sync info | ✅ | Swizzled `theme/Footer` + `BuildInfo`: "Version X • Synced dd-mm-yyyy • Commit abc1234" for the version on screen (links to the release tag and commit in HarborRAG), read from `sync-state.json` via `lib/syncState.ts`; Quick links/Packages columns (`data/footer.ts`); a "Give feedback" link that opens a GitHub issue prefilled with the page, docs version and commit |
+| 6.9 Shared lib | ✅ | `lib/site.ts` (SOURCE_REPO, PYPI, CBTW, LinkedIn); `lib/syncState.ts` parses and validates `sync-state.json`/`versions.json` once at the boundary and raises a clear error on a malformed file |
 | 7 cut-over | ☐ | with 2.0.0 |
 
 Update this table in the same commit as the step it describes.
