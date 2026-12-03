@@ -87,6 +87,38 @@ def test_mdx_sanitize_skips_fenced_blocks():
         ),
         # A backtick left open at a blank line does not hide the next paragraph.
         ("a `b\n\nsee {x}\n", ["README.md:3: stray '{' in prose"]),
+        # A "<" at the very end of the file has nothing after it: MDX fails.
+        ("a <", ["README.md:1: unexpected '<' in prose"]),
+        # Inline tags must close in their paragraph (HarborRAG dev/v2.0.0 @ 74cec917,
+        # docs/users/detailed-guides/mcp-server/setup-and-integration.md:96).
+        (
+            '<details markdown="1"><summary>Moved</summary>\n\n### H\n\n</details>\n',
+            ["README.md:1: unclosed '<details>' in paragraph"],
+        ),
+        (
+            "<details><summary>A</summary>\nB\n</details>\n",
+            ["README.md:1: unclosed '<details>' in paragraph"],
+        ),
+        (
+            "x <span>a\n\nb</span> y\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:3: unexpected '</span>' in prose",
+            ],
+        ),
+        # A list item, a heading and a tag-only line each end the paragraph.
+        (
+            "- a <span>b\n- c</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:2: unexpected '</span>' in prose",
+            ],
+        ),
+        ("## A <span>b\nc\n", ["README.md:1: unclosed '<span>' in paragraph"]),
+        ("x <span>a\n<b>\nc\n", ["README.md:1: unclosed '<span>' in paragraph"]),
+        ("</div> text\n", ["README.md:1: unexpected '</div>' in prose"]),
+        # Only the void tags self_close_void_tags rewrites are exempt.
+        ("a <wbr> b\n", ["README.md:1: unclosed '<wbr>' in paragraph"]),
     ],
 )
 def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
@@ -108,6 +140,19 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         # Inline code spanning two lines (HarborRAG docs/users/cli-reference/README.md).
         '`--json` returns `{"ok", "data": {"checks": [...],\n"diagnostics": {...}}, "error"}`.\n',
         "``a ` {b}``\n",
+        # "<" at the end of a line is followed by the line ending, which MDX reads as
+        # whitespace (HarborRAG dev/v2.0.0 @ 74cec917, connector-config.md:352).
+        "defaults < YAML settings < referenced environment <\ncode overrides.\n",
+        "- x <\n  y\n",
+        # Tags that close in their paragraph, or sit on a line of their own.
+        '<details markdown="1">\n<summary id="s">Moved</summary>\n\n### H\n\n</details>\n',
+        "<details><summary>A</summary>B</details>\n",
+        "x <span>a\nb</span> y\n",
+        "<div><span>\n\nx\n\n</span></div>\n",
+        "- <details>\n\n  x\n\n  </details>\n",
+        "> <div>\n>\n> x\n>\n> </div>\n",
+        '- <a name="c" id="c"></a>[C](c.md#c)\n',
+        "a <Foo /> b <br> c\n",
     ],
 )
 def test_find_mdx_unsafe_accepts_safe_prose(text):

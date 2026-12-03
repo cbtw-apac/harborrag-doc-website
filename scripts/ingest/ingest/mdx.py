@@ -18,12 +18,24 @@ HTML_COMMENT_OPEN_RE = re.compile(r"<!--(?!.*-->)")
 
 #: ``<`` that MDX would try to read as a tag but cannot: ``<=``, ``<5``, ``<-``.
 #: A letter, ``/`` or ``!`` starts a real tag or comment; whitespace makes it plain text.
+#: Lines are checked with their line ending, so a ``<`` at the end of a line is text too.
 ANGLE_BRACKET_RE = re.compile(r"<(?![A-Za-z/!\s])")
 CURLY_BRACE_RE = re.compile(r"\{")
 #: Inline code spans (`` `x` ``) - their content is literal, never rewritten.
 INLINE_CODE_RE = re.compile(r"(`+)(?:(?!\1).)+?\1")
 #: Inline code spans, but allowed to cross line breaks within a paragraph (never a blank line).
 MULTILINE_CODE_RE = re.compile(r"(`+)(?:(?!\1)(?!\n[ \t]*\n)[\s\S])+?\1")
+
+#: An HTML / JSX tag in prose: ``<details markdown="1">``, ``</span>``, ``<Foo />``.
+#: Not an autolink: ``<https://x>`` has a ``:`` right after the name.
+TAG_RE = re.compile(r"<(?P<close>/)?(?P<name>[A-Za-z][\w.-]*)(?:\s[^<>]*?)?(?P<self>/)?>")
+#: Void elements ``self_close_void_tags`` rewrites to ``<x />`` before MDX (see ``VOID_TAG_RE``).
+VOID_TAGS = frozenset({"img", "br", "hr", "source", "input"})
+#: Blockquote and list markers in front of a line's content: ``> ``, ``- ``, ``1. ``.
+BLOCK_PREFIX_RE = re.compile(r"^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d+[.)])[ \t]+)?")
+#: Lines that always start a new paragraph: list items and ATX headings.
+NEW_BLOCK_RE = re.compile(r"^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d+[.)])[ \t]+|#{1,6}(?:[ \t]|$))")
+ATX_HEADING_RE = re.compile(r"^[ \t]*(?:>[ \t]?)*#{1,6}(?:[ \t]|$)")
 
 
 def rewrite_autolinks(text: str) -> str:
@@ -142,6 +154,66 @@ def _prose_only(text: str) -> str:
     return HTML_COMMENT_RE.sub(_blank, prose)
 
 
+def _is_tag_only(line: str) -> bool:
+    """``True`` for a line made only of tags (after ``>`` / list markers), like ``<details>``.
+
+    MDX reads such a line as a block (flow) element, which may be closed in a
+    later paragraph; a tag on a line that also has text is inline and is not.
+    """
+    content = BLOCK_PREFIX_RE.sub("", line, count=1)
+    return bool(TAG_RE.search(content)) and not TAG_RE.sub("", content).strip()
+
+
+def _unclosed_tags(lines: list[str]) -> list[tuple[int, str]]:
+    """Return ``(line_number, reason)`` for inline tags MDX cannot close.
+
+    MDX ends an inline element at the end of its paragraph, so ``<details>``
+    opened on a line with text must be closed in the same paragraph:
+
+        <details markdown="1"><summary>Moved</summary>   <- error here
+
+        ...
+        </details>
+
+    A paragraph ends at a blank line, a tag-only line, a list item or a heading
+    (a heading is a paragraph of its own). Void elements and ``<Foo />`` need no
+    closing tag. A closing tag with no opening tag in its paragraph is an error too.
+    """
+    failures: list[tuple[int, str]] = []
+    open_tags: list[tuple[str, int]] = []
+
+    def _end_paragraph() -> None:
+        failures.extend(
+            (line_no, f"unclosed '<{name}>' in paragraph") for name, line_no in open_tags
+        )
+        open_tags.clear()
+
+    for line_number, line in enumerate(lines, start=1):
+        if not line.strip() or _is_tag_only(line):
+            _end_paragraph()
+            continue
+        if NEW_BLOCK_RE.match(line):
+            _end_paragraph()
+
+        for tag in TAG_RE.finditer(line):
+            name = tag["name"]
+            if tag["self"] or name.lower() in VOID_TAGS:
+                continue
+            if not tag["close"]:
+                open_tags.append((name, line_number))
+            elif any(open_name == name for open_name, _ in open_tags):
+                while open_tags.pop()[0] != name:
+                    pass
+            else:
+                failures.append((line_number, f"unexpected '</{name}>' in prose"))
+
+        if ATX_HEADING_RE.match(line):
+            _end_paragraph()
+
+    _end_paragraph()
+    return failures
+
+
 def find_mdx_unsafe(source_path: Path, text: str) -> list[str]:
     """Return ``path:line: reason`` for prose that MDX would reject or evaluate.
 
@@ -151,21 +223,28 @@ def find_mdx_unsafe(source_path: Path, text: str) -> list[str]:
 
     - ``{`` in prose: MDX evaluates ``{...}`` as JavaScript (``${VAR}`` -> ReferenceError).
     - ``<`` followed by something that cannot start a tag (``<=``, ``<5``, ``<-``).
-      ``a < b`` with a space is plain text in MDX and is accepted.
+      ``a < b`` with a space, or a ``<`` at the end of a line, is plain text in MDX.
     - ``<!--`` with no ``-->`` on the same line (only one-line comments are rewritten).
+    - a tag opened on a line with text and not closed in that paragraph, e.g.
+      ``<details><summary>x</summary>`` on one line with ``</details>`` further down.
 
     Fenced blocks, inline code (including spans across lines) and closed HTML
     comments are ignored.
     """
     path = source_path.as_posix()
-    failures = []
-    for line_number, line in enumerate(_prose_only(text).splitlines(), start=1):
+    lines = _prose_only(text).splitlines(keepends=True)
+    failures: list[tuple[int, str]] = []
+    for line_number, line in enumerate(lines, start=1):
         if HTML_COMMENT_OPEN_RE.search(line):
-            failures.append(f"{path}:{line_number}: unclosed HTML comment")
+            failures.append((line_number, "unclosed HTML comment"))
             continue
+        # ``line`` keeps its ``\n``: a ``<`` at the end of a line is followed by whitespace.
         if ANGLE_BRACKET_RE.search(line):
-            failures.append(f"{path}:{line_number}: unexpected '<' in prose")
+            failures.append((line_number, "unexpected '<' in prose"))
         if CURLY_BRACE_RE.search(line):
-            failures.append(f"{path}:{line_number}: stray '{{' in prose")
+            failures.append((line_number, "stray '{' in prose"))
 
-    return failures
+    failures.extend(_unclosed_tags(lines))
+    failures.sort(key=lambda failure: failure[0])  # stable: per-line order is kept
+
+    return [f"{path}:{line_number}: {reason}" for line_number, reason in failures]
