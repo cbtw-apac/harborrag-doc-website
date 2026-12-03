@@ -104,7 +104,7 @@ jobs:
           uv run --locked ingest.py --source ../../../source --site ../../website \
             --channel "$CHANNEL" --product-version "$PRODUCT_VERSION" \
             --source-ref "$SOURCE_REF" --source-sha "$SOURCE_SHA" "${FORCE_ARGS[@]}"
-          echo "changed=$(git -C ../../ status --porcelain | grep -q . && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          if [ -n "$(git -C ../../ status --porcelain)" ]; then echo "changed=true"; else echo "changed=false"; fi >> "$GITHUB_OUTPUT"
       # ---- schedule: reconcile every version against sync-state.json ----
       # Expected set = {current: tip of main, "X.Y": newest stable harborrag-vX.Y.Z (keep-minors)}.
       # Pre-release tags are not in it: Next follows main.
@@ -166,7 +166,7 @@ jobs:
 
           rm -rf "$SRC"
 
-          echo "changed=$(git -C ../../ status --porcelain | grep -q . && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          if [ -n "$(git -C ../../ status --porcelain)" ]; then echo "changed=true"; else echo "changed=false"; fi >> "$GITHUB_OUTPUT"
           echo "failed=${FAILED[*]}" >> "$GITHUB_OUTPUT"
       - name: Open / update sync PR
         if: steps.ingest.outputs.changed == 'true' || steps.reconcile.outputs.changed == 'true'
