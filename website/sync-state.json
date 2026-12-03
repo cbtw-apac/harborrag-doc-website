@@ -6,5 +6,13 @@
     "source_sha": "1a592edf5492d4ed02ae2473fc20639e65af358a",
     "synced_at": "2026-12-03T17:05:37Z"
   },
-  "versions": {}
+  "versions": {
+    "2.0": {
+      "label": "2.0.0",
+      "channel": "stable",
+      "source_ref": "refs/tags/harborrag-v2.0.0",
+      "source_sha": "1a592edf5492d4ed02ae2473fc20639e65af358a",
+      "synced_at": "2026-12-03T17:11:41Z"
+    }
+  }
 }
