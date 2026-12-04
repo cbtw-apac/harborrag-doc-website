@@ -30,7 +30,7 @@ jobs:
           CHANNEL: ${{ github.event.client_payload.channel || inputs.channel }}
           SOURCE_REPO: ${{ github.event.client_payload.source_repo || 'cbtw-apac/HarborRAG' }}
           EXPECTED_SHA: ${{ github.event.client_payload.sha }}
-          GH_TOKEN: ${{ github.token }}     # compare API; needs a PAT instead if HarborRAG is private
+          GH_TOKEN: ${{ github.token }}     # compare API; HarborRAG is public. If it goes private, use an App token with Contents: read on it
         run: |
           set -euo pipefail
           [ "$SOURCE_REPO" = "cbtw-apac/HarborRAG" ] || { echo "unexpected source repo"; exit 1; }
@@ -104,7 +104,7 @@ jobs:
           uv run --locked ingest.py --source ../../../source --site ../../website \
             --channel "$CHANNEL" --product-version "$PRODUCT_VERSION" \
             --source-ref "$SOURCE_REF" --source-sha "$SOURCE_SHA" "${FORCE_ARGS[@]}"
-          echo "changed=$(git -C ../../ status --porcelain | grep -q . && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          if [ -n "$(git -C ../../ status --porcelain)" ]; then echo "changed=true"; else echo "changed=false"; fi >> "$GITHUB_OUTPUT"
       # ---- schedule: reconcile every version against sync-state.json ----
       # Expected set = {current: tip of main, "X.Y": newest stable harborrag-vX.Y.Z (keep-minors)}.
       # Pre-release tags are not in it: Next follows main.
@@ -166,7 +166,7 @@ jobs:
 
           rm -rf "$SRC"
 
-          echo "changed=$(git -C ../../ status --porcelain | grep -q . && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          if [ -n "$(git -C ../../ status --porcelain)" ]; then echo "changed=true"; else echo "changed=false"; fi >> "$GITHUB_OUTPUT"
           echo "failed=${FAILED[*]}" >> "$GITHUB_OUTPUT"
       # ---- GitHub App identities (tokens live ~1h, so mint them here, after the long ingest/reconcile) ----
       - name: Create docs-sync App token
