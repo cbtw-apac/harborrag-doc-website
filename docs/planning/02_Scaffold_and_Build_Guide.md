@@ -5,7 +5,7 @@
 | Status | Draft for review (Nguyen, Huy; implementers Huyen, Hoang) |
 | Repo | `cbtw-apac/harborrag-doc-website` (public since 16 Sep 2026, `main`) |
 | Companion | "HarborRAG documentation website — two-repo sync architecture" (read that first) |
-| Last updated | 16 Sep 2026 (§2 `future` flags corrected to `{v4, faster}` for 3.10, mermaid theme install, navbar parking, `/docs/next` route; §3 MDX 1 compat note. Earlier: 15 Sep — §2 typed JSON boundary, sync-state shape, TS 6 tsconfig; pnpm; §6.2 + §7 two-PAT approval per DevOps review) |
+| Last updated | 4 Dec 2026 (§0, §6.1, §6.2, §7, §10: the three PATs replaced by two org-owned GitHub Apps). Earlier: 16 Sep 2026 (§2 `future` flags corrected to `{v4, faster}` for 3.10, mermaid theme install, navbar parking, `/docs/next` route; §3 MDX 1 compat note. Earlier: 15 Sep — §2 typed JSON boundary, sync-state shape, TS 6 tsconfig; pnpm; §6.2 + §7 two-PAT approval per DevOps review) |
 
 This is the implementation guide for the architecture page. It is written so that someone can scaffold the repo from zero, run it locally against a HarborRAG checkout, and wire the CI, in that order. Steps are numbered; each ends with a check.
 
@@ -22,7 +22,7 @@ This is the implementation guide for the architecture page. It is written so tha
 | actionlint | latest | linting `.github/workflows/`. PowerShell does not expand globs for external commands — run bare `actionlint` from the repo root and it auto-discovers them |
 | A local HarborRAG checkout | any ref | local sync (`make sync-local`) |
 
-Permissions you will need at some point: **Admin** on `harborrag-doc-website` (Pages settings, branch protection, secrets) and **Admin** on `HarborRAG` for one secret (`DOCS_DISPATCH_TOKEN`) — the latter is an IT/org-owner action.
+Permissions you will need at some point: **Admin** on `harborrag-doc-website` (Pages settings, branch protection, secrets and variables), **Admin** on `HarborRAG` for the docs-sync App's variable and secret (`DOCS_SYNC_APP_CLIENT_ID`, `DOCS_SYNC_APP_PRIVATE_KEY`), and an **org owner** to register the two GitHub Apps and install them on `harborrag-doc-website` — the last two are IT/org-owner actions.
 
 ## 1. Repository layout (target)
 
@@ -337,8 +337,17 @@ jobs:
             TAG=""; PKG=""; CHANNEL=main; REASON=$GITHUB_EVENT_NAME
           fi
           printf 'version=%s\ntag=%s\npackage=%s\nchannel=%s\nreason=%s\n' "$VERSION" "$TAG" "$PKG" "$CHANNEL" "$REASON" >> "$GITHUB_OUTPUT"
+      - name: Create docs-sync App token   # App is installed on the site repo only; HarborRAG holds its credentials
+        id: app-token
+        uses: actions/create-github-app-token@<sha>
+        with:
+          client-id: ${{ vars.DOCS_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DOCS_SYNC_APP_PRIVATE_KEY }}
+          owner: cbtw-apac
+          repositories: harborrag-doc-website
+          permission-contents: write          # all repository_dispatch needs on the target repo
       - name: Dispatch to harborrag-doc-website
-        env: { TOKEN: ${{ secrets.DOCS_DISPATCH_TOKEN }} }
+        env: { TOKEN: ${{ steps.app-token.outputs.token }} }
         run: |
           jq -n --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" \
             --arg tag "${{ steps.meta.outputs.tag }}" --arg pkg "${{ steps.meta.outputs.package }}" \
@@ -419,12 +428,29 @@ jobs:
             --source-ref "${{ github.event.client_payload.ref || inputs.ref }}" \
             --source-sha "${{ steps.src.outputs.sha }}" ${{ inputs.force && '--force' || '' }}
           echo "changed=$(git -C ../../ status --porcelain | grep -q . && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      # Mint App tokens here, after ingest: installation tokens live ~1h
+      - name: Create docs-sync App token
+        if: steps.ingest.outputs.changed == 'true'
+        id: sync-token
+        uses: actions/create-github-app-token@<sha>
+        with:
+          client-id: ${{ vars.DOCS_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DOCS_SYNC_APP_PRIVATE_KEY }}
+      - name: Resolve docs-sync bot identity   # commits attributed to <slug>[bot] (ruleset: unattributed changes need extra approval)
+        if: steps.sync-token.outcome == 'success'
+        id: bot
+        env: { GH_TOKEN: ${{ steps.sync-token.outputs.token }}, SLUG: ${{ steps.sync-token.outputs.app-slug }} }
+        run: |
+          ID=$(gh api "/users/${SLUG}[bot]" --jq .id)
+          echo "identity=${SLUG}[bot] <${ID}+${SLUG}[bot]@users.noreply.github.com>" >> "$GITHUB_OUTPUT"
       - name: Open / update sync PR
         if: steps.ingest.outputs.changed == 'true'
         id: pr
         uses: peter-evans/create-pull-request@<sha>
         with:
-          token: ${{ secrets.DOCS_SYNC_TOKEN }}             # bot identity so pr-check runs
+          token: ${{ steps.sync-token.outputs.token }}      # App token (not GITHUB_TOKEN) so pr-check runs
+          author: ${{ steps.bot.outputs.identity }}
+          committer: ${{ steps.bot.outputs.identity }}
           path: site
           branch: sync/${{ github.event.client_payload.channel || inputs.channel }}-${{ github.event.client_payload.product_version || 'main' }}
           delete-branch: true
@@ -434,17 +460,26 @@ jobs:
           labels: automation
       - if: steps.pr.outputs.pull-request-operation == 'created'
         uses: peter-evans/enable-pull-request-automerge@<sha>
-        with: { token: ${{ secrets.DOCS_SYNC_TOKEN }}, pull-request-number: ${{ steps.pr.outputs.pull-request-number }}, merge-method: squash }
+        with: { token: ${{ steps.sync-token.outputs.token }}, pull-request-number: ${{ steps.pr.outputs.pull-request-number }}, merge-method: squash }
+      # Branch protection needs one approval and GitHub forbids self-approval, so the approver must be a
+      # DIFFERENT identity from the docs-sync App: a second GitHub App. This also avoids widening GITHUB_TOKEN
+      # (which would need the org-level "Allow GitHub Actions to create and approve pull requests").
+      # 'updated' is included so a refreshed PR is re-approved if stale reviews are dismissed.
+      - name: Create docs-approver App token
+        if: |
+          steps.pr.outputs.pull-request-operation == 'created' ||
+          steps.pr.outputs.pull-request-operation == 'updated'
+        id: approver-token
+        uses: actions/create-github-app-token@<sha>
+        with:
+          client-id: ${{ vars.DOCS_APPROVER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DOCS_APPROVER_APP_PRIVATE_KEY }}
       - name: Approve pull request
-        # Branch protection needs one approval and GitHub forbids self-approval, so this must be a
-        # DIFFERENT account from the DOCS_SYNC_TOKEN owner. A second PAT avoids widening GITHUB_TOKEN
-        # (which would need the org-level "Allow GitHub Actions to create and approve pull requests").
-        # 'updated' is included so a refreshed PR is re-approved if stale reviews are dismissed.
         if: |
           steps.pr.outputs.pull-request-operation == 'created' ||
           steps.pr.outputs.pull-request-operation == 'updated'
         env:
-          GH_TOKEN: ${{ secrets.APPROVER_PAT }}
+          GH_TOKEN: ${{ steps.approver-token.outputs.token }}
           PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
         run: |
           gh api --method POST "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" -f event=APPROVE
@@ -453,14 +488,14 @@ jobs:
         # Adaptive Card with channel, ref, run URL (copy the step from HarborRAG publish.yml)
 ```
 
-Why two tokens and not `GITHUB_TOKEN` (DevOps review, 15 Sep 2026): the built-in `GITHUB_TOKEN` cannot approve PRs unless "Allow GitHub Actions to create and approve pull requests" is enabled, and in an organisation that setting is gated by the org-level Actions policy. Enabling it widens what every workflow's token in that scope can do, so we keep the default and use two narrowly scoped tokens instead:
+Why two GitHub Apps and not `GITHUB_TOKEN` (DevOps review, 15 Sep 2026; Apps since Dec 2026): the built-in `GITHUB_TOKEN` cannot approve PRs unless "Allow GitHub Actions to create and approve pull requests" is enabled, and in an organisation that setting is gated by the org-level Actions policy. Enabling it widens what every workflow's token in that scope can do, and PRs opened with `GITHUB_TOKEN` do not trigger `pr-check`. So we keep the default and use two org-owned GitHub Apps, each installed on this repo only. Two Apps are needed because GitHub forbids self-approval: the App that opens the PR cannot approve it.
 
-| Token | Owner | Scope | Used for |
+| GitHub App | Repository permissions | Credentials (repository variable / secret) | Used for |
 |---|---|---|---|
-| `DOCS_SYNC_TOKEN` | account A (service/bot account preferred) | fine-grained PAT, this repo only: Contents read & write, Pull requests read & write, Workflows read & write | create/refresh the sync PR (so `pr-check` runs), enable auto-merge |
-| `APPROVER_PAT` | account B (a different admin or a second service account) | fine-grained PAT, this repo only: Pull requests read & write | post the `APPROVE` review |
+| `cbtw-harborrag-docs-sync` | Contents, Pull requests, Workflows: read & write | `DOCS_SYNC_APP_CLIENT_ID` / `DOCS_SYNC_APP_PRIVATE_KEY` — in this repo **and** in HarborRAG | create/refresh the sync PR (so `pr-check` runs), author its commits, enable auto-merge; in HarborRAG, send `repository_dispatch` |
+| `cbtw-harborrag-docs-approver` | Contents, Pull requests: read & write (Contents write so its approval counts as a write-access review) | `DOCS_APPROVER_APP_CLIENT_ID` / `DOCS_APPROVER_APP_PRIVATE_KEY` — this repo **only**; never add them to HarborRAG | post the `APPROVE` review |
 
-Both accounts need write access to the repo. Fine-grained PATs expire (max 1 year) — put the expiry dates in the runbook and in the Teams reminder. If either owner leaves CBTW the sync stops until the secret is rotated; that is the reason architecture §11 keeps "service account vs. GitHub App" open. Follow-up once a dedicated bot account exists: a repository *ruleset* on `main` with the bot as a bypass actor for "require pull request review" removes the approval step and `APPROVER_PAT` entirely, while human PRs still require review.
+Tokens are minted per run by `actions/create-github-app-token` and expire after an hour, so there is nothing to renew. The private keys do not expire: rotate them by generating a new key on the App's settings page (org owner), updating the secret, then deleting the old key. The Apps do not depend on anyone's account. Follow-up: a repository *ruleset* on `main` with the docs-sync App as a bypass actor for "require pull request review" would remove the approval step and the approver App entirely, while human PRs still require review.
 
 Cron mode: when neither payload nor inputs are present, a small `versions.py discover` step lists HarborRAG tags, computes the expected `{current: main, "2.0": <newest 2.0.x tag>}` set, compares with `sync-state.json`, and loops the ingest over stale entries only.
 
@@ -476,11 +511,11 @@ Cron mode: when neither payload nor inputs are present, a small `versions.py dis
 |---|---|
 | Site → Settings → Pages | Source: **GitHub Actions** |
 | Site → Settings → General | Allow auto-merge ✔; Automatically delete head branches ✔ |
-| Site → Branches → `main` | Require PR with 1 approval; require status `pr-check`; restrict pushes to admins + bot |
-| Site → Secrets | `DOCS_SYNC_TOKEN` (account A — fine-grained PAT, this repo only: Contents, Pull requests, Workflows read & write), `APPROVER_PAT` (account B ≠ A — fine-grained PAT, this repo only: Pull requests read & write), `TEAMS_WEBHOOK_URL` |
-| Site → Actions → General | Leave "Allow GitHub Actions to create and approve pull requests" **off** (default) — not needed with the two-PAT approach, and enabling it requires an org-level policy change |
-| Site → Collaborators | Accounts A and B have **Write** access |
-| HarborRAG → Secrets (admin) | `DOCS_DISPATCH_TOKEN` (Contents: read & write on `harborrag-doc-website` only) |
+| Site → Branches → `main` | Require PR with 1 approval; require status `pr-check`; restrict pushes to admins + the `cbtw-harborrag-docs-sync` App |
+| Site → Secrets and variables → Actions | Variables `DOCS_SYNC_APP_CLIENT_ID`, `DOCS_APPROVER_APP_CLIENT_ID`; secrets `DOCS_SYNC_APP_PRIVATE_KEY`, `DOCS_APPROVER_APP_PRIVATE_KEY`, `TEAMS_WEBHOOK_URL` (see §6.2) |
+| Site → Actions → General | Leave "Allow GitHub Actions to create and approve pull requests" **off** (default) — not needed with the two-App approach, and enabling it requires an org-level policy change |
+| Org → GitHub Apps (org owner) | `cbtw-harborrag-docs-sync` and `cbtw-harborrag-docs-approver` registered (webhook off, "Only on this account") and installed with **Only select repositories → `harborrag-doc-website`** |
+| HarborRAG → Secrets and variables → Actions (admin) | Variable `DOCS_SYNC_APP_CLIENT_ID`, secret `DOCS_SYNC_APP_PRIVATE_KEY` (the docs-sync App; it is not installed on HarborRAG) |
 | HarborRAG → Variables | `DOCS_SITE_URL` = `https://cbtw-apac.github.io/harborrag-doc-website` at cut-over |
 | Site repo files | `README.md` states the contribution rule; `CODEOWNERS` assigns generated paths to the bot and `website/src/**` to the FE owner; `dependabot.yml` for npm + github-actions weekly |
 
@@ -530,7 +565,7 @@ Typical loop for a docs author who wants to preview a HarborRAG docs change: edi
 ## 10. Cut-over checklist (with 2.0.0 stable)
 
 1. Phase 0 done: site deploys from `main`; first manual `stable` sync from `harborrag-v2.0.0a1` visible as `2.0` (label "2.0.0a1"); `Next` from `main`.
-2. `DOCS_DISPATCH_TOKEN` set in HarborRAG by an admin; `docs-dispatch.yml` merged; a docs push to `main` reaches `Next` within 15 min (record the time for Lam's test).
+2. `DOCS_SYNC_APP_CLIENT_ID` / `DOCS_SYNC_APP_PRIVATE_KEY` set in HarborRAG by an admin; `docs-dispatch.yml` merged; a docs push to `main` reaches `Next` within 15 min (record the time for Lam's test).
 3. Release 2.0.0 via `release.py`; confirm one sync PR per channel, auto-merged; `2.0` snapshot relabelled "2.0.0"; `/docs/` routes to it.
 4. Flip `DOCS_SITE_URL`; update `README.md`, root `pyproject.toml` `[project.urls]`, `SECURITY.md` links in HarborRAG (that push itself re-syncs `Next`).
 5. Remove `stage-pages`/`deploy` jobs from `docs-auto.yml` and `docs-manual.yml`; publish a redirect `index.html` to the old Pages site once, then leave it.
