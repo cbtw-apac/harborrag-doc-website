@@ -13,8 +13,7 @@ concurrency:
   group: sync
   cancel-in-progress: false
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 jobs:
   sync:
     runs-on: ubuntu-latest
@@ -169,13 +168,19 @@ jobs:
           if [ -n "$(git -C ../../ status --porcelain)" ]; then echo "changed=true"; else echo "changed=false"; fi >> "$GITHUB_OUTPUT"
           echo "failed=${FAILED[*]}" >> "$GITHUB_OUTPUT"
       # ---- GitHub App identities (tokens live ~1h, so mint them here, after the long ingest/reconcile) ----
+      # Also minted on every nightly run, even with no changes, so a revoked key or an uninstalled App
+      # fails the schedule (and posts the Teams card) instead of going unnoticed until the next release.
       - name: Create docs-sync App token
-        if: steps.ingest.outputs.changed == 'true' || steps.reconcile.outputs.changed == 'true'
+        if: >-
+          github.event_name == 'schedule' ||
+          steps.ingest.outputs.changed == 'true' || steps.reconcile.outputs.changed == 'true'
         id: sync-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.DOCS_SYNC_APP_CLIENT_ID }}
           private-key: ${{ secrets.DOCS_SYNC_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Resolve docs-sync bot identity     # commits are authored by <slug>[bot], not a person
         if: steps.sync-token.outcome == 'success'
         id: bot
@@ -207,18 +212,32 @@ jobs:
           token: ${{ steps.sync-token.outputs.token }}
           pull-request-number: ${{ steps.pr.outputs.pull-request-number }}
           merge-method: squash
+      # Approve whenever the sync PR exists and has no current approval, not only on the run that
+      # created it, so a failed token mint or review call is retried by the next run.
+      - name: Check whether the sync PR needs approval
+        id: review
+        if: steps.pr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ steps.sync-token.outputs.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
+        run: |
+          set -euo pipefail
+          APPROVED=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
+            --jq '[.[] | select(.state == "APPROVED")] | length' | awk '{n += $1} END {print n + 0}')
+          if [ "$APPROVED" -eq 0 ]; then echo "needed=true"; else echo "needed=false"; fi >> "$GITHUB_OUTPUT"
       # Branch protection needs one approval and GitHub forbids self-approval, so the approver must be a
       # DIFFERENT identity from the docs-sync App that opened the PR: a second GitHub App. This also avoids
       # widening GITHUB_TOKEN (which would need the org-level "Allow GitHub Actions to create and approve PRs").
       - name: Create docs-approver App token
-        if: steps.pr.outputs.pull-request-operation == 'created'
+        if: github.event_name == 'schedule' || steps.review.outputs.needed == 'true'
         id: approver-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.DOCS_APPROVER_APP_CLIENT_ID }}
           private-key: ${{ secrets.DOCS_APPROVER_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
       - name: Approve pull request
-        if: steps.pr.outputs.pull-request-operation == 'created'
+        if: steps.review.outputs.needed == 'true'
         env:
           GH_TOKEN: ${{ steps.approver-token.outputs.token }}
           PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
