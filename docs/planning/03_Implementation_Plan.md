@@ -388,16 +388,16 @@ Two GitHub accounts, A ≠ B (see `02_…` §6.2 table). Create fine-grained PAT
 
 | Ruleset setting | Value | Consequence for `sync.yml` |
 |---|---|---|
-| `require_extra_approval_for_unattributed_changes` | `true` | A PR containing commits GitHub cannot attribute to an account needs a **second** approval — auto-merge then stalls even with accounts A and B configured. Set `create-pull-request`'s `committer`/`author` to account A's GitHub name and its `@users.noreply.github.com` address so every sync commit is attributed. |
+| `require_extra_approval_for_unattributed_changes` | `true` | A PR containing commits GitHub cannot attribute to an account needs a **second** approval — auto-merge then stalls even with the approver App configured. `sync.yml`'s `Resolve docs-sync bot identity` step sets `create-pull-request`'s `author`/`committer` to `<slug>[bot] <id+slug[bot]@users.noreply.github.com>`, so every sync commit is attributed to the docs-sync App; keep that step if you change the PR step. |
 | `strict_required_status_checks_policy` | `true` | The PR branch must be up to date with `main` before it can merge. Two sync PRs landing close together means the second needs a rebase. This is the usual explanation for a sync PR that is green but will not merge; `sync.yml` re-running on the same branch refreshes it. |
 
-Also still open from `02_…` §7, neither blocking Phase 3: `CODEOWNERS` (generated paths → bot, `website/src/**` → FE owner) and `.github/dependabot.yml` (npm + github-actions, weekly). Dependabot's first PR is what converts `pnpm/action-setup@v4` to a SHA, so add it before 2.0.0.
+Also still open from `02_…` §7, neither blocking Phase 3: `CODEOWNERS` (generated paths → docs maintainers team, since GitHub Apps cannot be code owners, `website/src/**` → FE owner) and `.github/dependabot.yml` (npm + github-actions, weekly). Dependabot's first PR is what converts `pnpm/action-setup@v4` to a SHA, so add it before 2.0.0.
 
 ### 3.2 Workflow
 
 Copy `sync.yml` from `02_…` §6.2 with **only** `workflow_dispatch` enabled at first (comment out `repository_dispatch` and `schedule`). Pin the `peter-evans/*` actions by SHA. Keep the payload-validation step even for manual runs — it is the security boundary.
 
-**Check:** run it with `ref=main, channel=main`. Expected: a PR `sync/main-main` from account A, approved by B, auto-merged after `pr-check`, `deploy.yml` follows. Run it again immediately: workflow ends with `no changes`, no PR. Record the elapsed time from click to live for Lam's §5.2 row.
+**Check:** run it with `ref=main, channel=main`. Expected: a PR `sync/main-main` opened by `cbtw-harborrag-docs-sync[bot]`, approved by `cbtw-harborrag-docs-approver[bot]`, auto-merged after `pr-check`, `deploy.yml` follows. Run it again immediately: workflow ends with `no changes`, no PR. Record the elapsed time from click to live for Lam's §5.2 row.
 
 **Commit:** `ci: sync workflow (manual dispatch)`
 
@@ -411,7 +411,7 @@ Copy `sync.yml` from `02_…` §6.2 with **only** `workflow_dispatch` enabled at
 
 Copy from `02_…` §6.1. It needs `DOCS_DISPATCH_TOKEN` (fine-grained PAT, Contents read & write on `harborrag-doc-website` only) as a HarborRAG repository secret — **Admin on HarborRAG required**; hand the token-creation steps to whoever has it.
 
-> **Superseded (Dec 2026):** the dispatch now uses an installation token of the `cbtw-harborrag-docs-sync` App; HarborRAG holds `DOCS_SYNC_APP_CLIENT_ID` (variable) and `DOCS_SYNC_APP_PRIVATE_KEY` (secret).
+> **Superseded (Dec 2026):** the dispatch now uses an installation token of the dispatch-only `cbtw-harborrag-docs-dispatch` App; HarborRAG holds `DOCS_DISPATCH_APP_CLIENT_ID` (variable) and `DOCS_DISPATCH_APP_PRIVATE_KEY` (secret).
 
 ### 4.2 Enable the remaining triggers
 
