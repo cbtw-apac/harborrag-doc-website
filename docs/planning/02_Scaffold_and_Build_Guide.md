@@ -5,7 +5,7 @@
 | Status | Draft for review (Nguyen, Huy; implementers Huyen, Hoang) |
 | Repo | `cbtw-apac/harborrag-doc-website` (public since 16 Sep 2026, `main`) |
 | Companion | "HarborRAG documentation website — two-repo sync architecture" (read that first) |
-| Last updated | 4 Dec 2026 (§0, §6.1, §6.2, §7, §10: the three PATs replaced by two org-owned GitHub Apps). Earlier: 16 Sep 2026 (§2 `future` flags corrected to `{v4, faster}` for 3.10, mermaid theme install, navbar parking, `/docs/next` route; §3 MDX 1 compat note. Earlier: 15 Sep — §2 typed JSON boundary, sync-state shape, TS 6 tsconfig; pnpm; §6.2 + §7 two-PAT approval per DevOps review) |
+| Last updated | 8 Dec 2026 (§0, §6.1, §6.2, §7, §10: the three PATs replaced by three org-owned GitHub Apps — docs-sync, docs-approver and a dispatch-only App for HarborRAG).Earlier: 16 Sep 2026 (§2 `future` flags corrected to `{v4, faster}` for 3.10, mermaid theme install, navbar parking, `/docs/next` route; §3 MDX 1 compat note. Earlier: 15 Sep — §2 typed JSON boundary, sync-state shape, TS 6 tsconfig; pnpm; §6.2 + §7 two-PAT approval per DevOps review) |
 
 This is the implementation guide for the architecture page. It is written so that someone can scaffold the repo from zero, run it locally against a HarborRAG checkout, and wire the CI, in that order. Steps are numbered; each ends with a check.
 
@@ -337,7 +337,7 @@ jobs:
             TAG=""; PKG=""; CHANNEL=main; REASON=$GITHUB_EVENT_NAME
           fi
           printf 'version=%s\ntag=%s\npackage=%s\nchannel=%s\nreason=%s\n' "$VERSION" "$TAG" "$PKG" "$CHANNEL" "$REASON" >> "$GITHUB_OUTPUT"
-        - name: Create docs-dispatch App token   # dispatch-only App, installed on the site repo only; HarborRAG holds its credentials
+      - name: Create docs-dispatch App token   # dispatch-only App, installed on the site repo only; HarborRAG holds its credentials
         id: app-token
         uses: actions/create-github-app-token@<sha>
         with:
@@ -438,6 +438,7 @@ jobs:
           private-key: ${{ secrets.DOCS_SYNC_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
+          permission-workflows: write
       - name: Resolve docs-sync bot identity   # commits attributed to <slug>[bot] (ruleset: unattributed changes need extra approval)
         if: steps.sync-token.outcome == 'success'
         id: bot
@@ -460,7 +461,7 @@ jobs:
           title: "[sync] ${{ github.event.client_payload.channel || inputs.channel }} ← ${{ github.event.client_payload.ref || inputs.ref }}"
           body: "Automated. Source: ${{ github.event.client_payload.run_url || 'manual/cron' }}. Content PRs belong in cbtw-apac/HarborRAG."
           labels: automation
-      - if: steps.pr.outputs.pull-request-operation == 'created'
+      - if: steps.pr.outputs.pull-request-number != '' && steps.pr.outputs.pull-request-operation != 'closed'
         uses: peter-evans/enable-pull-request-automerge@<sha>
         with: { token: ${{ steps.sync-token.outputs.token }}, pull-request-number: ${{ steps.pr.outputs.pull-request-number }}, merge-method: squash }
       # Branch protection needs one approval and GitHub forbids self-approval, so the approver must be a
@@ -470,11 +471,17 @@ jobs:
       # token mint or review call is retried by the next run; a stale-dismissed review counts as none.
       - name: Check whether the sync PR needs approval
         id: review
-        if: steps.pr.outputs.pull-request-number != ''
-        env: { GH_TOKEN: ${{ steps.sync-token.outputs.token }}, PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }} }
+        if: steps.pr.outputs.pull-request-number != '' && steps.pr.outputs.pull-request-operation != 'closed'
+        env:
+          GH_TOKEN: ${{ steps.sync-token.outputs.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
+          HEAD_SHA: ${{ steps.pr.outputs.pull-request-head-sha }}
+          APPROVER_LOGIN: cbtw-harborrag-docs-approver[bot]
         run: |
+          # only our approver's approval on the current head commit counts
           APPROVED=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
-            --jq '[.[] | select(.state == "APPROVED")] | length' | awk '{n += $1} END {print n + 0}')
+            --jq '.[] | select(.state == "APPROVED") | {login: .user.login, sha: .commit_id}' \
+            | jq -s --arg login "$APPROVER_LOGIN" --arg sha "$HEAD_SHA" '[.[] | select(.login == $login and .sha == $sha)] | length')
           if [ "$APPROVED" -eq 0 ]; then echo "needed=true"; else echo "needed=false"; fi >> "$GITHUB_OUTPUT"
       - name: Create docs-approver App token
         if: github.event_name == 'schedule' || steps.review.outputs.needed == 'true'
@@ -483,6 +490,7 @@ jobs:
         with:
           client-id: ${{ vars.DOCS_APPROVER_APP_CLIENT_ID }}
           private-key: ${{ secrets.DOCS_APPROVER_APP_PRIVATE_KEY }}
+          permission-contents: write
           permission-pull-requests: write
       - name: Approve pull request
         if: steps.review.outputs.needed == 'true'
@@ -500,7 +508,7 @@ Why two GitHub Apps and not `GITHUB_TOKEN` (DevOps review, 15 Sep 2026; Apps sin
 
 | GitHub App | Repository permissions | Credentials (repository variable / secret) | Used for |
 |---|---|---|---|
-| `cbtw-harborrag-docs-sync` | Contents, Pull requests: read & write | `DOCS_SYNC_APP_CLIENT_ID` / `DOCS_SYNC_APP_PRIVATE_KEY` — this repo **only**; never add them to HarborRAG | create/refresh the sync PR (so `pr-check` runs), author its commits, enable auto-merge |
+| `cbtw-harborrag-docs-sync` | Contents, Pull requests, Workflows: read & write (Workflows so a rebased sync branch can be force-pushed when `main` changed `.github/workflows/`) | `DOCS_SYNC_APP_CLIENT_ID` / `DOCS_SYNC_APP_PRIVATE_KEY` — this repo **only**; never add them to HarborRAG | create/refresh the sync PR (so `pr-check` runs), author its commits, enable auto-merge |
 | `cbtw-harborrag-docs-approver` | Contents, Pull requests: read & write (Contents write so its approval counts as a write-access review) | `DOCS_APPROVER_APP_CLIENT_ID` / `DOCS_APPROVER_APP_PRIVATE_KEY` — this repo **only**; never add them to HarborRAG | post the `APPROVE` review |
 | `cbtw-harborrag-docs-dispatch` | Contents: read & write only (the minimum `repository_dispatch` needs); not a bypass actor and not on any push allowlist | `DOCS_DISPATCH_APP_CLIENT_ID` / `DOCS_DISPATCH_APP_PRIVATE_KEY` — HarborRAG **only** | send `repository_dispatch` from HarborRAG |
 
