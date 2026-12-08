@@ -184,7 +184,7 @@ Doable from the browser, but `gh` is faster and leaves the state auditable. All 
 | Settings → Pages | Build and deployment → Source: **GitHub Actions** | `deploy.yml` uploads an artifact; there is no `gh-pages` branch. Also what creates the reserved `github-pages` environment that `deploy.yml` names — until it exists, editors flag that line as unknown | `gh api -X POST repos/cbtw-apac/harborrag-doc-website/pages -f build_type=workflow` |
 | Settings → General → Pull Requests | Allow **squash** merging only; Allow auto-merge ✔; Automatically delete head branches ✔ | matches `merge-method: squash` in the future `sync.yml`; keeps `sync/*` branches from piling up. Auto-merge must be on at repo level or the bot cannot arm it | `gh api -X PATCH repos/cbtw-apac/harborrag-doc-website -F allow_merge_commit=false -F allow_rebase_merge=false -F allow_auto_merge=true -F delete_branch_on_merge=true` |
 | Settings → Rulesets → "main — protected" | already imported and **already correct** — `required_status_checks: [{context: "pr-check"}]`, 1 approval, squash-only, deletion and force-push blocked | rulesets are enforced now that the repo is public. Admins hold a bypass, so a direct push to `main` succeeds and reports `Bypassed rule violations` — that is the ruleset working, not failing | `gh api repos/cbtw-apac/harborrag-doc-website/rulesets/23526717` to verify |
-| Settings → Actions → General | leave "Allow GitHub Actions to create and approve pull requests" **off** — verified `can_approve_pull_request_reviews: false`, `default_workflow_permissions: read` | two-PAT approval design, see `02_…` §6.2 | `gh api repos/cbtw-apac/harborrag-doc-website/actions/permissions/workflow` |
+| Settings → Actions → General | leave "Allow GitHub Actions to create and approve pull requests" **off** — verified `can_approve_pull_request_reviews: false`, `default_workflow_permissions: read` | two-App approval design (two PATs before Dec 2026), see `02_…` §6.2 | `gh api repos/cbtw-apac/harborrag-doc-website/actions/permissions/workflow` |
 
 Deferred: `sha_pinning_required` on Actions is `false`. Turning it on would reject `pnpm/action-setup@v4`, so enable it only after Dependabot converts that pin (see 3.1).
 
@@ -380,22 +380,24 @@ Goal: pressing "Run workflow" pulls HarborRAG `main`, opens the PR, approves, au
 
 ### 3.1 Tokens **[decision + admin]**
 
+> **Superseded (Dec 2026):** the two PATs below were replaced by two org-owned GitHub Apps. The ruleset notes in the table still apply; the sync commits are now attributed to `cbtw-harborrag-docs-sync[bot]`.
+
 Two GitHub accounts, A ≠ B (see `02_…` §6.2 table). Create fine-grained PATs scoped to this repo only; store as `DOCS_SYNC_TOKEN` (A) and `APPROVER_PAT` (B) in Settings → Secrets → Actions. Both accounts need Write on the repo. Record expiry dates in the README runbook section. Also add `TEAMS_WEBHOOK_URL` (same value as HarborRAG uses).
 
 **Two settings in the live `main — protected` ruleset will shape how the bot behaves. Read them before debugging a stuck sync PR** (state confirmed 16 Sep 2026 via `gh api repos/cbtw-apac/harborrag-doc-website/rulesets/23526717`):
 
 | Ruleset setting | Value | Consequence for `sync.yml` |
 |---|---|---|
-| `require_extra_approval_for_unattributed_changes` | `true` | A PR containing commits GitHub cannot attribute to an account needs a **second** approval — auto-merge then stalls even with accounts A and B configured. Set `create-pull-request`'s `committer`/`author` to account A's GitHub name and its `@users.noreply.github.com` address so every sync commit is attributed. |
+| `require_extra_approval_for_unattributed_changes` | `true` | A PR containing commits GitHub cannot attribute to an account needs a **second** approval — auto-merge then stalls even with the approver App configured. `sync.yml`'s `Resolve docs-sync bot identity` step sets `create-pull-request`'s `author`/`committer` to `<slug>[bot] <id+slug[bot]@users.noreply.github.com>`, so every sync commit is attributed to the docs-sync App; keep that step if you change the PR step. |
 | `strict_required_status_checks_policy` | `true` | The PR branch must be up to date with `main` before it can merge. Two sync PRs landing close together means the second needs a rebase. This is the usual explanation for a sync PR that is green but will not merge; `sync.yml` re-running on the same branch refreshes it. |
 
-Also still open from `02_…` §7, neither blocking Phase 3: `CODEOWNERS` (generated paths → bot, `website/src/**` → FE owner) and `.github/dependabot.yml` (npm + github-actions, weekly). Dependabot's first PR is what converts `pnpm/action-setup@v4` to a SHA, so add it before 2.0.0.
+Also still open from `02_…` §7, neither blocking Phase 3: `CODEOWNERS` (generated paths → docs maintainers team, since GitHub Apps cannot be code owners, `website/src/**` → FE owner) and `.github/dependabot.yml` (npm + github-actions, weekly). Dependabot's first PR is what converts `pnpm/action-setup@v4` to a SHA, so add it before 2.0.0.
 
 ### 3.2 Workflow
 
 Copy `sync.yml` from `02_…` §6.2 with **only** `workflow_dispatch` enabled at first (comment out `repository_dispatch` and `schedule`). Pin the `peter-evans/*` actions by SHA. Keep the payload-validation step even for manual runs — it is the security boundary.
 
-**Check:** run it with `ref=main, channel=main`. Expected: a PR `sync/main-main` from account A, approved by B, auto-merged after `pr-check`, `deploy.yml` follows. Run it again immediately: workflow ends with `no changes`, no PR. Record the elapsed time from click to live for Lam's §5.2 row.
+**Check:** run it with `ref=main, channel=main`. Expected: a PR `sync/main-main` opened by `cbtw-harborrag-docs-sync[bot]`, approved by `cbtw-harborrag-docs-approver[bot]`, auto-merged after `pr-check`, `deploy.yml` follows. Run it again immediately: workflow ends with `no changes`, no PR. Record the elapsed time from click to live for Lam's §5.2 row.
 
 **Commit:** `ci: sync workflow (manual dispatch)`
 
@@ -408,6 +410,8 @@ Copy `sync.yml` from `02_…` §6.2 with **only** `workflow_dispatch` enabled at
 ### 4.1 `docs-dispatch.yml` in HarborRAG (PR to HarborRAG)
 
 Copy from `02_…` §6.1. It needs `DOCS_DISPATCH_TOKEN` (fine-grained PAT, Contents read & write on `harborrag-doc-website` only) as a HarborRAG repository secret — **Admin on HarborRAG required**; hand the token-creation steps to whoever has it.
+
+> **Superseded (Dec 2026):** the dispatch now uses an installation token of the dispatch-only `cbtw-harborrag-docs-dispatch` App; HarborRAG holds `DOCS_DISPATCH_APP_CLIENT_ID` (variable) and `DOCS_DISPATCH_APP_PRIVATE_KEY` (secret).
 
 ### 4.2 Enable the remaining triggers
 
@@ -485,7 +489,7 @@ Follow `02_…` §10: set `DOCS_SITE_URL` in HarborRAG; remove `stage-pages`/`de
 | 2.8 Bridge root and package files | ✅ | `55fc851`; `bridge.py`: `README`/`CONTRIBUTING`/`SECURITY`/`CHANGELOG` → `project/{overview,contributing,security,changelog}.md`; `packages/<name>/README.md` → `packages/<name>.md` with facts table from its `pyproject.toml`; `0d4bd0e` trimmed the fixture to minimal files |
 | 2.9 Writer, state, idempotency | ✅ | `96fb919`; `writer.py` builds in a temp dir then swaps into `website/docs/`; writes `sidebars.ts` + `sync-state.json` (`current`); `versions.json` untouched for main/prerelease; same `source_sha` → `no changes`; `--dry-run`, `--force` |
 | 2.10 First real sync | ✅ | Added `mdx.py` (autolinks → Markdown links, void tags self-closed, HTML comments → `{/* */}`, inline code untouched); `--product-version auto` in `make sync-local`/`sync-stable`; navbar Architecture/MCP/Changelog restored by `docId` (version-independent); placeholder `docs/index.md` removed. Synced HarborRAG `217521ac`: 28 docs + 4 project + 8 package pages; 142 tests pass; `pnpm build` green; re-running `make sync-local` → `no changes`. |
-| 3 sync.yml manual | ✅ | `sync.yml` with `workflow_dispatch` (`ref`, `channel`, `force` inputs); resolves the source ref and validates repo, ref and sha, then checks out the HarborRAG full tree, runs `ingest`, and opens a PR when files change; uses two PATs from two different accounts for now (to be replaced by a GitHub App in the next release) |
+| 3 sync.yml manual | ✅ | `sync.yml` with `workflow_dispatch` (`ref`, `channel`, `force` inputs); resolves the source ref and validates repo, ref and sha, then checks out the HarborRAG full tree, runs `ingest`, and opens a PR when files change; used two PATs from two different accounts until Dec 4 replaced them with two GitHub Apps |
 | 4 dispatch + cron | ✅ | Enabled `repository_dispatch` (`harborrag-docs-sync`) and nightly `schedule` (`17 18 * * *`, 01:17 Asia/Saigon) in `sync.yml`; dispatch/manual syncs one version from `client_payload`/inputs, now also validating `channel` (`main\|prerelease\|stable`); schedule runs `python -m ingest.discover` (`discover.py`) to compare `sync-state.json` with the tip of main and the newest stable `harborrag-vX.Y.Z` per minor, then reconciles all stale versions in one job and one PR (a failing target is skipped, job fails after the PR step); added `test_discover.py` and `test_reconcile_stale_versions.sh`. |
 | 5.1 Stable channel in the writer | ✅ | `versions.py` (minor, sort, `versions.json` read/render, `plan_versions` retention); `writer.py` stable branch → `versioned_docs/version-X.Y/` + `versioned_sidebars/version-X.Y-sidebars.json`, prune to `--keep-minors`, `sync-state.versions["X.Y"]` with full patch label, patch with unchanged docs still relabels; `toc.render_versioned_sidebars`; stable guard removed from `ingest.py`; `make sync-stable` records `TAG^{commit}` |
 | 5.2 First stable snapshot | 🟡 | Local check ✅ (16 Nov): snapshot from Next's commit `3d8be1c0` with `--product-version 2.0.0` → `version-2.0/`, `versions.json ["2.0"]`, strict build green, `/docs/` → 2.0.0, `/docs/next/` → Next; + 1.9.0 shows the unmaintained banner; + 2.1.0 (keep 2) prunes 1.9 (`/docs/1.9/` 404) and moves 2.0 to `/docs/2.0/` with the unmaintained banner; snapshot discarded. Plan command does not run as written (`harborrag-v2.0.0a1` fails the version/channel check and the branding guard). Real snapshot pending the `harborrag-v2.0.0` release. |
