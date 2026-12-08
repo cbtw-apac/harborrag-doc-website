@@ -181,6 +181,7 @@ jobs:
           private-key: ${{ secrets.DOCS_SYNC_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
+          permission-workflows: write    # create-pull-request may force-push a rebase that includes .github/workflows/ changes from main
       - name: Resolve docs-sync bot identity     # commits are authored by <slug>[bot], not a person
         if: steps.sync-token.outcome == 'success'
         id: bot
@@ -206,7 +207,7 @@ jobs:
           title: "${{ github.event_name == 'schedule' && '[sync] nightly reconcile' || format('[sync] {0} ← {1}', github.event.client_payload.channel || inputs.channel, github.event.client_payload.ref || inputs.ref) }}"
           body: "Automated. Source: ${{ github.event.client_payload.run_url || 'manual/cron' }}. Content PRs belong in cbtw-apac/HarborRAG."
           labels: automation
-      - if: steps.pr.outputs.pull-request-operation == 'created'
+      - if: steps.pr.outputs.pull-request-number != '' && steps.pr.outputs.pull-request-operation != 'closed'
         uses: peter-evans/enable-pull-request-automerge@a660677d5469627102a1c1e11409dd063606628d # v3.0.0
         with:
           token: ${{ steps.sync-token.outputs.token }}
@@ -216,14 +217,19 @@ jobs:
       # created it, so a failed token mint or review call is retried by the next run.
       - name: Check whether the sync PR needs approval
         id: review
-        if: steps.pr.outputs.pull-request-number != ''
+        if: steps.pr.outputs.pull-request-number != '' && steps.pr.outputs.pull-request-operation != 'closed'
         env:
           GH_TOKEN: ${{ steps.sync-token.outputs.token }}
           PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
+          HEAD_SHA: ${{ steps.pr.outputs.pull-request-head-sha }}
+          APPROVER_LOGIN: cbtw-harborrag-docs-approver[bot]
         run: |
           set -euo pipefail
+          # Count only our approver's approvals on the current head commit: on a public repo anyone can
+          # approve, and GitHub ignores outsiders' and outdated approvals for branch protection.
           APPROVED=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
-            --jq '[.[] | select(.state == "APPROVED")] | length' | awk '{n += $1} END {print n + 0}')
+            --jq '.[] | select(.state == "APPROVED") | {login: .user.login, sha: .commit_id}' \
+            | jq -s --arg login "$APPROVER_LOGIN" --arg sha "$HEAD_SHA" '[.[] | select(.login == $login and .sha == $sha)] | length')
           if [ "$APPROVED" -eq 0 ]; then echo "needed=true"; else echo "needed=false"; fi >> "$GITHUB_OUTPUT"
       # Branch protection needs one approval and GitHub forbids self-approval, so the approver must be a
       # DIFFERENT identity from the docs-sync App that opened the PR: a second GitHub App. This also avoids
@@ -235,6 +241,7 @@ jobs:
         with:
           client-id: ${{ vars.DOCS_APPROVER_APP_CLIENT_ID }}
           private-key: ${{ secrets.DOCS_APPROVER_APP_PRIVATE_KEY }}
+          permission-contents: write          # so the approval counts as a write-access review
           permission-pull-requests: write
       - name: Approve pull request
         if: steps.review.outputs.needed == 'true'
