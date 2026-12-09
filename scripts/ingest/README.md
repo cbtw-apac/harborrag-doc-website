@@ -170,7 +170,7 @@ purpose, update `EXPECTED_PAGES` / `EXPECTED_SIDEBARS_TS` there and review the d
 | `Publication denied. Forbidden content found in:` | Remove the content upstream, or (if it is safe) adjust `deny.txt`. |
 | `path:line: <match>` from the branding guard | Update the wording upstream, or mark an intended mention with `<!-- branding-compat -->` on that line or the line above. |
 | `MDX-unsafe content in source docs:` | Upstream: wrap the text in backticks or a code fence, or escape it. |
-| `unclosed '<tag>' in paragraph` / `unexpected '</tag>' in prose` | Upstream: put the opening tag on a line of its own (e.g. `<details>` above `<summary>`), or close it in the same paragraph. |
+| `unclosed '<tag>' in paragraph` / `unclosed '<tag>' before '</other>'` / `unexpected '</tag>' in prose` | Upstream: put the opening tag on a line of its own (e.g. `<details>` above `<summary>`), or close it in the same paragraph. |
 | `path:line: broken link <target>` | Fix the link upstream, or publish the target file. |
 | `path:line: broken anchor <target>` | The target page exists but has no such heading. Fix the `#anchor` upstream to match the heading, e.g. `## Policy and audit status` is `#policy-and-audit-status`. |
 | `Could not determine product version from source` | The source has no `pyproject.toml` with `[project].version`; pass `--product-version` explicitly. |

@@ -119,6 +119,63 @@ def test_mdx_sanitize_skips_fenced_blocks():
         ("</div> text\n", ["README.md:1: unexpected '</div>' in prose"]),
         # Only the void tags self_close_void_tags rewrites are exempt.
         ("a <wbr> b\n", ["README.md:1: unclosed '<wbr>' in paragraph"]),
+        # a closing tag must not hide tags left open inside it.
+        ("x <b><i>y</b>\n", ["README.md:1: unclosed '<i>' before '</b>'"]),
+        (
+            "x <b>a <i>b\nc <span>d</b>\n",
+            [
+                "README.md:1: unclosed '<i>' before '</b>'",
+                "README.md:2: unclosed '<span>' before '</b>'",
+            ],
+        ),
+        # an item numbered 1 (or a bullet) still interrupts a paragraph.
+        (
+            "x <span>a\n1. b</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:2: unexpected '</span>' in prose",
+            ],
+        ),
+        # inside a list, the next item ends the paragraph whatever its number.
+        (
+            "1. a <span>b\n2. c</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:2: unexpected '</span>' in prose",
+            ],
+        ),
+        # a lone ">" is a blank line inside a blockquote.
+        (
+            "> x <span>a\n>\n> b</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:3: unexpected '</span>' in prose",
+            ],
+        ),
+        # thematic breaks, setext underlines and table rows end a paragraph.
+        (
+            "x <span>a\n***\nb</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:3: unexpected '</span>' in prose",
+            ],
+        ),
+        (
+            "x <span>a\n===\nb</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:3: unexpected '</span>' in prose",
+            ],
+        ),
+        (
+            "| a <span>b |\n| --- |\n| c</span> |\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:3: unexpected '</span>' in prose",
+            ],
+        ),
+        # a tag-shaped link target does not hide a real unclosed tag.
+        ("[a](<User Guide.md>) <span>b\n\nc\n", ["README.md:1: unclosed '<span>' in paragraph"]),
     ],
 )
 def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
@@ -153,6 +210,19 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         "> <div>\n>\n> x\n>\n> </div>\n",
         '- <a name="c" id="c"></a>[C](c.md#c)\n',
         "a <Foo /> b <br> c\n",
+        # "<...>" link destinations and autolinks are not tags.
+        "See the [guide](<User Guide.md>) first.\n",
+        "Mirror: <ftp://example.com/x> or <ssh://git@host>\n",
+        # an opening tag wrapped across lines is one tag.
+        'x <a\nhref="y">z</a>\n',
+        '> x <span\n> class="k">a</span>\n',
+        # a line of only inline code or a comment does not end a paragraph.
+        "x <span>a\n`code`\nb</span>\n",
+        "x <span>a\n<!-- note -->\nb</span>\n",
+        # only items numbered 1 interrupt a paragraph; "2024." continues it.
+        "Released <span>in\n2024. It</span> ships.\n",
+        # Tables: tags closed within a row are fine.
+        "| <span>a</span> | b |\n| --- | --- |\n| c | <b>d</b> |\n",
     ],
 )
 def test_find_mdx_unsafe_accepts_safe_prose(text):
