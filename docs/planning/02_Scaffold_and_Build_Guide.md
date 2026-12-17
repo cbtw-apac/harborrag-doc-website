@@ -5,7 +5,7 @@
 | Status | Draft for review (Nguyen, Huy; implementers Huyen, Hoang) |
 | Repo | `cbtw-apac/harborrag-doc-website` (public since 16 Sep 2026, `main`) |
 | Companion | "HarborRAG documentation website — two-repo sync architecture" (read that first) |
-| Last updated | 8 Dec 2026 (§0, §6.1, §6.2, §7, §10: the three PATs replaced by three org-owned GitHub Apps — docs-sync, docs-approver and a dispatch-only App for HarborRAG).Earlier: 16 Sep 2026 (§2 `future` flags corrected to `{v4, faster}` for 3.10, mermaid theme install, navbar parking, `/docs/next` route; §3 MDX 1 compat note. Earlier: 15 Sep — §2 typed JSON boundary, sync-state shape, TS 6 tsconfig; pnpm; §6.2 + §7 two-PAT approval per DevOps review) |
+| Last updated | 8 Dec 2026 (§0, §6.1, §6.2, §7, §10: the three PATs replaced by three org-owned GitHub Apps — docs-sync, docs-approver and a dispatch-only App for HarborRAG). Earlier: 16 Sep 2026 (§2 `future` flags corrected to `{v4, faster}` for 3.10, mermaid theme install, navbar parking, `/docs/next` route; §3 MDX 1 compat note. Earlier: 15 Sep — §2 typed JSON boundary, sync-state shape, TS 6 tsconfig; pnpm; §6.2 + §7 two-PAT approval per DevOps review) |
 
 This is the implementation guide for the architecture page. It is written so that someone can scaffold the repo from zero, run it locally against a HarborRAG checkout, and wire the CI, in that order. Steps are numbered; each ends with a check.
 
@@ -461,7 +461,31 @@ jobs:
           title: "[sync] ${{ github.event.client_payload.channel || inputs.channel }} ← ${{ github.event.client_payload.ref || inputs.ref }}"
           body: "Automated. Source: ${{ github.event.client_payload.run_url || 'manual/cron' }}. Content PRs belong in cbtw-apac/HarborRAG."
           labels: automation
-      - if: steps.pr.outputs.pull-request-number != '' && steps.pr.outputs.pull-request-operation != 'closed'
+      # Enable auto-merge only when it is off and no person turned it off (a maintainer may be holding
+      # the PR); otherwise every nightly run would switch it back on.
+      - name: Check whether auto-merge should be enabled
+        id: automerge
+        if: steps.pr.outputs.pull-request-number != '' && steps.pr.outputs.pull-request-operation != 'closed'
+        env:
+          GH_TOKEN: ${{ steps.sync-token.outputs.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
+        run: |
+          set -euo pipefail
+          ENABLE=$(gh api graphql \
+            -f query='query($owner: String!, $repo: String!, $number: Int!) {
+              repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+                autoMergeRequest { enabledAt }
+                timelineItems(itemTypes: [AUTO_MERGE_DISABLED_EVENT], last: 20) {
+                  nodes { ... on AutoMergeDisabledEvent { actor { __typename } } } } } } }' \
+            -F owner="${GITHUB_REPOSITORY%/*}" -F repo="${GITHUB_REPOSITORY#*/}" -F number="$PR_NUMBER" \
+            --jq '.data.repository.pullRequest
+              | if .autoMergeRequest != null then "false"
+                elif any(.timelineItems.nodes[]; .actor.__typename == "User") then "false"
+                else "true" end')
+          echo "enable=$ENABLE" >> "$GITHUB_OUTPUT"
+      # continue-on-error: GitHub refuses to enable auto-merge on a PR that can already merge ("clean status").
+      - if: steps.automerge.outputs.enable == 'true'
+        continue-on-error: true
         uses: peter-evans/enable-pull-request-automerge@<sha>
         with: { token: ${{ steps.sync-token.outputs.token }}, pull-request-number: ${{ steps.pr.outputs.pull-request-number }}, merge-method: squash }
       # Branch protection needs one approval and GitHub forbids self-approval, so the approver must be a
