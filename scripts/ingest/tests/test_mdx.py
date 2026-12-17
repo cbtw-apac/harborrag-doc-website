@@ -119,6 +119,32 @@ def test_mdx_sanitize_skips_fenced_blocks():
         ("</div> text\n", ["README.md:1: unexpected '</div>' in prose"]),
         # Only the void tags self_close_void_tags rewrites are exempt.
         ("a <wbr> b\n", ["README.md:1: unclosed '<wbr>' in paragraph"]),
+        # A "<" left at the end of a paragraph (or the file) has nothing to read as a tag.
+        ("a <\n", ["README.md:1: unexpected '<' in prose"]),
+        ("a <\n\nb\n", ["README.md:1: unexpected '<' in prose"]),
+        ("- a <\n- b\n", ["README.md:1: unexpected '<' in prose"]),
+        ("# a <\n", ["README.md:1: unexpected '<' in prose"]),
+        ("a <= b <\n", ["README.md:1: unexpected '<' in prose"]),
+        # A closing void tag is stray: only the opening tag needs no closing one.
+        ("a </br> b\n", ["README.md:1: unexpected '</br>' in prose"]),
+        # A change of blockquote depth ends the paragraph.
+        (
+            "a <span>b\n> c</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:2: unexpected '</span>' in prose",
+            ],
+        ),
+        # An indented paragraph under a list item is in the list: "2." starts the next item.
+        (
+            "1. a\n\n   b <span>c\n2. d</span>\n",
+            [
+                "README.md:3: unclosed '<span>' in paragraph",
+                "README.md:4: unexpected '</span>' in prose",
+            ],
+        ),
+        # Lines split on "\n" only: a form feed or U+2028 does not shift line numbers.
+        ("a\u2028b {x}\n", ["README.md:1: stray '{' in prose"]),
         # a closing tag must not hide tags left open inside it.
         ("x <b><i>y</b>\n", ["README.md:1: unclosed '<i>' before '</b>'"]),
         (
@@ -210,6 +236,9 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         "> <div>\n>\n> x\n>\n> </div>\n",
         '- <a name="c" id="c"></a>[C](c.md#c)\n',
         "a <Foo /> b <br> c\n",
+        # "\r", "\f" or U+2028 inside inline code must not break the line bookkeeping.
+        "x `a\x0cb` <span>c</span>\n",
+        "x `a\rb` y\n`c\u2028d`\n",
         # "<...>" link destinations and autolinks are not tags.
         "See the [guide](<User Guide.md>) first.\n",
         "Mirror: <ftp://example.com/x> or <ssh://git@host>\n",

@@ -19,8 +19,11 @@ HTML_COMMENT_OPEN_RE = re.compile(r"<!--(?!.*-->)")
 
 #: ``<`` that MDX would try to read as a tag but cannot: ``<=``, ``<5``, ``<-``.
 #: A letter, ``/`` or ``!`` starts a real tag or comment; whitespace makes it plain text.
-#: Lines are checked with their line ending, so a ``<`` at the end of a line is text too.
-ANGLE_BRACKET_RE = re.compile(r"<(?![A-Za-z/!\s])")
+#: A ``<`` with nothing after it on its line is checked per paragraph (``EOL_ANGLE_RE``).
+ANGLE_BRACKET_RE = re.compile(r"<(?=[^A-Za-z/!\s])")
+#: ``<`` followed only by whitespace up to the end of the line: text if the paragraph goes
+#: on in the next line, an error if the paragraph (or the file) ends there.
+EOL_ANGLE_RE = re.compile(r"<\s*\Z")
 CURLY_BRACE_RE = re.compile(r"\{")
 #: Inline code spans (`` `x` ``) - their content is literal, never rewritten.
 INLINE_CODE_RE = re.compile(r"(`+)(?:(?!\1).)+?\1")
@@ -34,11 +37,16 @@ TAG_RE = re.compile(r"<(?P<close>/)?(?P<name>[A-Za-z][\w.-]*)(?:\s[^<>]*?)?(?P<s
 VOID_TAGS = frozenset({"img", "br", "hr", "source", "input"})
 #: Blockquote and list markers in front of a line's content: ``> ``, ``- ``, ``1. ``.
 BLOCK_PREFIX_RE = re.compile(r"^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d+[.)])[ \t]+)?")
+#: A line and its ``\n``. ``str.splitlines`` also splits on ``\r``, ``\f``, U+2028 ...,
+#: which ``_blank`` turns into spaces: both texts must split the same way.
+LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")
 #: Blockquote markers only: ``> > ``.
 QUOTE_PREFIX_RE = re.compile(r"^[ \t]*(?:>[ \t]?)*")
 #: A bullet item, or an ordered item numbered ``1``: the only list items that may interrupt
 #: a paragraph (CommonMark). ``2024. It ...`` after a line of text is a lazy continuation.
 NEW_LIST_ITEM_RE = re.compile(r"^(?:[-*+]|1[.)])[ \t]+")
+#: A line indented after its ``>`` markers, if any: content under a list item.
+INDENTED_RE = re.compile(r"^(?:[ \t]*>[ \t]?)*+[ \t]")
 #: Any list item: inside a list, ``2.`` starts the next item.
 LIST_ITEM_RE = re.compile(r"^(?:[-*+]|\d{1,9}[.)])[ \t]+")
 ATX_HEADING_RE = re.compile(r"^#{1,6}(?:[ \t]|$)")
@@ -149,12 +157,15 @@ def _blank(match: re.Match[str]) -> str:
     """Replace a match with spaces, keeping its newlines so line numbers survive."""
     return re.sub(r"[^\n]", " ", match[0])
 
+def _split_lines(text: str) -> list[str]:
+    """Split ``text`` on ``\\n`` only, keeping the line endings (see ``LINE_RE``)."""
+    return LINE_RE.findall(text)
 
 def _without_fences(text: str) -> str:
     """Return ``text`` with fenced blocks (fences included) turned into empty lines."""
     lines = []
     in_fence = False
-    for line in text.splitlines(keepends=True):
+    for line in _split_lines(text):
         if FENCE_RE.match(line):
             in_fence = not in_fence
             lines.append("\n" if line.endswith("\n") else "")
@@ -249,6 +260,7 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
     table_rows = _table_lines(source_lines)
     paragraph: list[tuple[int, str]] = []  # (line_number, text to scan)
     in_list = False
+    depth = 0
 
     def _end_paragraph() -> None:
         _check_paragraph(paragraph, failures)
@@ -256,14 +268,16 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
 
     for index, (source, prose) in enumerate(zip(source_lines, prose_lines, strict=True)):
         line_number = index + 1
-        content = QUOTE_PREFIX_RE.sub("", source, count=1)
-        stripped = content.strip()
+        quote = QUOTE_PREFIX_RE.match(source)[0]
+        stripped = source[len(quote) :].strip()
 
-        # (a) Dòng trống: kể cả ">" đứng một mình (comment 6), xét trên text gốc (comment 3)
+        # A blank line ends the paragraph, and so does a lone ">" in a blockquote. Blank is
+        # judged on the source, so a line of only inline code or a comment is not blank.
         if not BLOCK_PREFIX_RE.sub("", source, count=1).strip() or _is_tag_only(prose):
             _end_paragraph()
             continue
-        # (b) Heading, ---/***/===, dòng của bảng: mỗi dòng là một khối riêng (comment 7)
+        # A heading, a thematic break, a setext underline and a table row are blocks of their
+        # own: each is checked alone.
         if (
             index in table_rows
             or THEMATIC_OR_SETEXT_RE.match(stripped)
@@ -274,13 +288,15 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
             _end_paragraph()
             continue
 
-        # (c) List item: chỉ bullet / "1." mới ngắt đoạn, trừ khi đang ở trong list (comment 4)
+        # Only a bullet or an item numbered 1 may interrupt a paragraph (CommonMark); inside
+        # a list, any number starts the next item. A change of blockquote depth ends it too.
         starts_item = NEW_LIST_ITEM_RE.match(stripped) or (in_list and LIST_ITEM_RE.match(stripped))
-        if starts_item:
+        if starts_item or (paragraph and quote.count(">") != depth):
             _end_paragraph()
         if not paragraph:
-            # A paragraph inside a list: it starts with a marker or is indented under one.
-            in_list = bool(LIST_ITEM_RE.match(stripped)) or content[:1] in (" ", "\t")
+            # A paragraph inside a list starts with a marker or is indented under one.
+            in_list = bool(LIST_ITEM_RE.match(stripped) or INDENTED_RE.match(source))
+            depth = quote.count(">")
         paragraph.append((line_number, _tag_scan_line(prose)))
 
     _end_paragraph()
@@ -288,7 +304,10 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
 
 
 def _check_paragraph(paragraph: list[tuple[int, str]], failures: list[tuple[int, str]]) -> None:
-    """Match the tags of one paragraph and append its failures to ``failures``."""
+    """Append the failures of one paragraph to ``failures``.
+    Matches its tags, and reports a ``<`` left at the end of its last line: with no
+    next line in the paragraph, MDX reaches the end of the paragraph inside a tag.
+    """
     if not paragraph:
         return
     text = "".join(line for _, line in paragraph)
@@ -304,7 +323,7 @@ def _check_paragraph(paragraph: list[tuple[int, str]], failures: list[tuple[int,
     open_tags: list[tuple[str, int]] = []
     for tag in TAG_RE.finditer(text):
         name = tag["name"]
-        if tag["self"] or name.lower() in VOID_TAGS:
+        if tag["self"] or (not tag["close"] and name.lower() in VOID_TAGS):
             continue
         line_number = _line_at(tag.start())
         if not tag["close"]:
@@ -316,6 +335,9 @@ def _check_paragraph(paragraph: list[tuple[int, str]], failures: list[tuple[int,
             failures.append((line_number, f"unexpected '</{name}>' in prose"))
 
     failures.extend((line_no, f"unclosed '<{name}>' in paragraph") for name, line_no in open_tags)
+    last_line, last_text = paragraph[-1]
+    if EOL_ANGLE_RE.search(last_text):
+        failures.append((last_line, "unexpected '<' in prose"))
 
 
 def find_mdx_unsafe(source_path: Path, text: str) -> list[str]:
@@ -327,7 +349,8 @@ def find_mdx_unsafe(source_path: Path, text: str) -> list[str]:
 
     - ``{`` in prose: MDX evaluates ``{...}`` as JavaScript (``${VAR}`` -> ReferenceError).
     - ``<`` followed by something that cannot start a tag (``<=``, ``<5``, ``<-``).
-      ``a < b`` with a space, or a ``<`` at the end of a line, is plain text in MDX.
+      ``a < b`` with a space is plain text in MDX, and so is a ``<`` at the end of a line
+      when the paragraph goes on in the next line (not at the end of a paragraph or file).
     - ``<!--`` with no ``-->`` on the same line (only one-line comments are rewritten).
     - a tag opened on a line with text and not closed in that paragraph, e.g.
       ``<details><summary>x</summary>`` on one line with ``</details>`` further down.
@@ -336,20 +359,20 @@ def find_mdx_unsafe(source_path: Path, text: str) -> list[str]:
     comments are ignored.
     """
     path = source_path.as_posix()
-    lines = _prose_only(text).splitlines(keepends=True)
+    lines = _split_lines(_prose_only(text))
     failures: list[tuple[int, str]] = []
     for line_number, line in enumerate(lines, start=1):
         if HTML_COMMENT_OPEN_RE.search(line):
             failures.append((line_number, "unclosed HTML comment"))
             continue
-        # ``line`` keeps its ``\n``: a ``<`` at the end of a line is followed by whitespace.
         if ANGLE_BRACKET_RE.search(line):
             failures.append((line_number, "unexpected '<' in prose"))
         if CURLY_BRACE_RE.search(line):
             failures.append((line_number, "stray '{' in prose"))
 
-    source_lines = _without_fences(text).splitlines(keepends=True)
+    source_lines = _split_lines(_without_fences(text))
     failures.extend(_unclosed_tags(source_lines, lines))
-    failures.sort(key=lambda failure: failure[0])  # stable: per-line order is kept
+    failures = list(dict.fromkeys(failures))
+    failures.sort(key=lambda failure: failure[0])
 
     return [f"{path}:{line_number}: {reason}" for line_number, reason in failures]

@@ -47,9 +47,11 @@ Everything else in the checkout is treated as internal and never reaches the sit
 5. **TOC** (`toc.py`): parse `docs/TOC.md` into sidebar categories.
 6. **MDX check** (`mdx.find_mdx_unsafe`): read each page's source file and fail with `path:line`
    (line numbers as in the source file) on what MDX would reject or evaluate: a `{` in prose,
-   a `<` followed by something that cannot start a tag (`<=`, `<5`; `a < b` and a `<` at the
-   end of a line are fine), a `<!--` without `-->` on the same line, or a tag opened on a line
-   with text and not closed in the same paragraph (`<details><summary>…</summary>` on one line
+   a `<` followed by something that cannot start a tag a `<` followed by something that cannot 
+   start a tag (`<=`, `<5`; `a < b` is fine, and so is a `<` at the end of a line when the paragraph 
+   goes on in the next line, but not at the end of a paragraph, heading, list item or the file), a `<!--` 
+   without `-->` on the same line, or a tag opened on a line, a `<!--` without `-->` on the same line, 
+   or a tag opened on a line with text and not closed in the same paragraph (`<details><summary>…</summary>` on one line
    with `</details>` further down; put `<details>` on its own line instead). Fenced blocks,
    inline code (also across lines) and closed comments are ignored.
 7. **links** (`links.py`, `anchors.py`): rewrite relative links to site links; files that are not
