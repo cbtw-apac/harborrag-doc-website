@@ -16,9 +16,8 @@ This page covers the file's format and each provider's options. The shipped
 [`connectors.yaml`](https://github.com/cbtw-apac/HarborRAG/blob/main/config/sources/connectors.yaml) declares local files,
 Confluence, Jira and SharePoint;
 [`connectors.example.yaml`](https://github.com/cbtw-apac/HarborRAG/blob/main/config/sources/connectors.example.yaml) holds only
-the local-files entry, as a starting point. Schedules for these sources are created over
-HTTP with `/v1/admin/schedules`, or declared in `config/sources/schedules.yaml`
-([Scheduled Ingestion](../scheduled-ingestion.md)).
+the local-files entry, as a starting point. Schedules live in
+`config/sources/schedules.yaml` ([Scheduled Ingestion](../scheduled-ingestion.md)).
 
 ## When HarborRAG reads this file
 
@@ -211,7 +210,6 @@ connectors:
 | Option | Meaning |
 | --- | --- |
 | `site_url` | Site to read |
-| `site_id` | Graph site ID, instead of `site_url`. When both are set, they must name the same site, or the connection fails to connect. |
 | `auth_mode` | `client_credentials` (app secret), `device_code` ([Delegated sign-in](#delegated-sign-in)) or `access_token`. When left out: `access_token` if a token is set, else `client_credentials`. Delegated access is never inferred. |
 | `tenant_id`, `client_id` | Microsoft Entra tenant and app. Not secret, so `environment:` (`tenant_id: MICROSOFT_TENANT_ID`) works as well as `secrets:`. |
 | `client_secret` | App secret for `client_credentials`; `device_code` uses none |
@@ -261,10 +259,7 @@ that user can read. Microsoft describes the flow in
    `--token-cache-path`.
 4. Step 2 serves only `harborrag ingestions start --inline`. The Temporal worker
    (`harborrag ingestions start`) cannot read your home folder, so sign it in with
-   `scripts/deployment/dev.sh sharepoint-login --tenant <harborrag-tenant>` (`--device gpu`
-   for the GPU worker). Without `--tenant`, the sign-in is stored for the worker's
-   `HARBORRAG_TENANT_ID` (`DEFAULT`), so sign in once for each tenant that has a
-   device-code connection.
+   `scripts/deployment/dev.sh sharepoint-login` (`--device gpu` for the GPU worker).
    The token is kept in the `harborrag-sharepoint-tokens` Docker volume, read and
    rotated by every worker replica. If the worker image predates this command, run
    `dev.sh worker --build` first.

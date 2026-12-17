@@ -2,9 +2,9 @@
   "current": {
     "label": "Next",
     "channel": "main",
-    "source_ref": "refs/heads/test/fix-anchor",
-    "source_sha": "5c69b41ab360983ad1887f2bd3ed2990afb8566f",
-    "synced_at": "2026-12-17T11:04:21Z"
+    "source_ref": "main",
+    "source_sha": "1a592edf5492d4ed02ae2473fc20639e65af358a",
+    "synced_at": "2026-12-17T11:07:07Z"
   },
   "versions": {}
 }
