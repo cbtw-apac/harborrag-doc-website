@@ -207,7 +207,31 @@ jobs:
           title: "${{ github.event_name == 'schedule' && '[sync] nightly reconcile' || format('[sync] {0} ← {1}', github.event.client_payload.channel || inputs.channel, github.event.client_payload.ref || inputs.ref) }}"
           body: "Automated. Source: ${{ github.event.client_payload.run_url || 'manual/cron' }}. Content PRs belong in cbtw-apac/HarborRAG."
           labels: automation
-      - if: steps.pr.outputs.pull-request-number != '' && steps.pr.outputs.pull-request-operation != 'closed'
+      # Enable auto-merge only when it is off and no person turned it off (a maintainer may be holding
+      # the PR); otherwise every nightly run would switch it back on.
+      - name: Check whether auto-merge should be enabled
+        id: automerge
+        if: steps.pr.outputs.pull-request-number != '' && steps.pr.outputs.pull-request-operation != 'closed'
+        env:
+          GH_TOKEN: ${{ steps.sync-token.outputs.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
+        run: |
+          set -euo pipefail
+          ENABLE=$(gh api graphql \
+            -f query='query($owner: String!, $repo: String!, $number: Int!) {
+              repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+                autoMergeRequest { enabledAt }
+                timelineItems(itemTypes: [AUTO_MERGE_DISABLED_EVENT], last: 20) {
+                  nodes { ... on AutoMergeDisabledEvent { actor { __typename } } } } } } }' \
+            -F owner="${GITHUB_REPOSITORY%/*}" -F repo="${GITHUB_REPOSITORY#*/}" -F number="$PR_NUMBER" \
+            --jq '.data.repository.pullRequest
+              | if .autoMergeRequest != null then "false"
+                elif any(.timelineItems.nodes[]; .actor.__typename == "User") then "false"
+                else "true" end')
+          echo "enable=$ENABLE" >> "$GITHUB_OUTPUT"
+      # continue-on-error: GitHub refuses to enable auto-merge on a PR that can already merge ("clean status").
+      - if: steps.automerge.outputs.enable == 'true'
+        continue-on-error: true
         uses: peter-evans/enable-pull-request-automerge@a660677d5469627102a1c1e11409dd063606628d # v3.0.0
         with:
           token: ${{ steps.sync-token.outputs.token }}
