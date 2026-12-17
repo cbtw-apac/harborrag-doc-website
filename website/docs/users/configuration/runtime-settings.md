@@ -39,9 +39,6 @@ harborrag settings schema                                 # list the accepted ke
 | `ingestion.max_attempts` | integer 1-10 | tenant, connection | `next_ingestion` | `null` |
 | `ingestion.batch_size` | integer 1-500 | tenant, connection | `next_ingestion` | `200` |
 | `models.embedding` | `provider:model` | tenant, project | `reindex` | the first deployment of `embed.default_model` in `config/models/models.yaml` |
-| `schedules.enabled` | boolean | tenant | `live` | `true` |
-| `schedules.min_interval` | ISO 8601 duration `PT1M`-`P1D` | tenant | `live` | `PT15M` |
-| `schedules.max_per_connection` | integer 1-50 | tenant | `live` | `5` |
 
 **Applies**: `live` reaches running processes within 10 seconds. `next_ingestion` is
 used by the next run. `reindex` needs a re-index, which a settings change cannot start:
@@ -77,17 +74,6 @@ single value matches what runs use today; see
   `document_concurrency` on an SDK `IngestionRequest` wins). `ingestion.max_attempts`:
   attempts per document step, the first included. `ingestion.activity_timeout`: limit
   on one attempt of each step (fetch, parse, every release stage, publish).
-- `schedules.enabled: false` stops every schedule of `/v1/admin/schedules` in the
-  tenant, for maintenance: each slot is recorded as skipped with the reason
-  `disabled_by_setting`, and `next_run_at` reads `null`.
-  `POST /v1/admin/schedules/{schedule_id}/trigger` still starts a run. Declared
-  schedules in `config/sources/schedules.yaml` ignore the key. See
-  [Scheduled ingestion](../scheduled-ingestion.md#stop-every-schedule-for-maintenance).
-- `schedules.min_interval` is the shortest `interval`, or gap between `cron` runs, that
-  a schedule may have, and `schedules.max_per_connection` the number of schedules one
-  connection may have. Both are checked when
-  `PUT /v1/admin/schedules/{schedule_id}` creates or changes a schedule; changing them
-  leaves existing schedules as they are.
 - Keys starting with `database.`, `redis.`, `temporal.`, `qdrant.`, `graph.`,
   `listeners.`, `auth.`, `telemetry.` or `secrets.` are boot-only and always refused.
 
@@ -125,10 +111,9 @@ profile or step or is out of range (such as the shipped 12 document attempts).
 | `ingestion.batch_size` | `ingestion.batch_size` in `config/temporal.yaml` or `HARBORRAG_TEMPORAL_INGESTION_BATCH_SIZE` |
 
 `retrieval.rerank` and `embedding.batch_size` have no boot setting: until overridden,
-chat does not rerank and the encoder sends 32 chunks per request. Nor do the
-`schedules.*` keys, which apply only to the schedules of `/v1/admin/schedules`. A key at
-its default reports the registry default, so `GET` shows `5` for `retrieval.top_k` even
-if `HARBORRAG_CHAT_RETRIEVAL_TOP_K` is `8`; see [Upgrading](../upgrading/README.md).
+chat does not rerank and the encoder sends 32 chunks per request. A key at its default
+reports the registry default, so `GET` shows `5` for `retrieval.top_k` even if
+`HARBORRAG_CHAT_RETRIEVAL_TOP_K` is `8`; see [Upgrading](../upgrading/README.md).
 
 ## Rerank chat retrieval
 
@@ -167,8 +152,8 @@ chunked, including the parsing and chunking settings.
 
 An override that matches what already applies changes nothing (for example
 `parsing.ocr.enabled: true` while OCR already runs, or `chunking.max_tokens` at or above
-every profile's `maximum_tokens`). `capture.*`, `embedding.*`, `ingestion.*`,
-`retrieval.*` and `schedules.*` keys never change the identity.
+every profile's `maximum_tokens`). `capture.*`, `embedding.*`, `ingestion.*` and
+`retrieval.*` keys never change the identity.
 
 `parsing.pdf_parser: docling` also needs a single-`docling`-engine `parser: pdf`
 definition in `config/ingestion/parsers.yaml` (added by the operator with
@@ -225,9 +210,8 @@ these routes with the same checks; `set` sends the current `ETag` as `If-Match`.
 `HARBORRAG_TENANT_ID` once, at the first API start when that tenant has no revisions.
 Each key becomes an override, so list only keys you mean to change. Later starts do not
 re-apply it: if it differs from the stored values, the API logs
-`control_plane.settings_file_drift config_path=<path> keys_count=<n>` and keeps the
-stored values. To see which keys differ, run `harborrag settings import <file>`; add
-`--apply` to store the file's values.
+`config_yaml_drift path=<path> keys=<k1,k2,...>` and keeps the stored values. Change
+settings through the API or `harborrag settings import`.
 The seed file, `import` and `export` share one shape. Keys may be dotted or nested.
 Top-level entries other than `version` (`1` when present), `projects` and
 `connections` are tenant level.
@@ -268,5 +252,5 @@ the revision every 5 seconds (covering SQLite and missed notifications), so a ch
 reaches every process within 10 seconds. The first settings load of a tenant must
 succeed: if Postgres is down, the call fails rather than serving defaults. If a later
 reload fails, the process keeps its last snapshot and logs
-`config.settings_cache_stale error_type=<type> tenant_id=<id>`; `/readyz` reports
-`postgres: fail` until the database returns and the cache reloads.
+`settings_cache_stale tenant_id=<id>`; `/readyz` reports `postgres: fail` until the
+database returns and the cache reloads.

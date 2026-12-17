@@ -19,10 +19,9 @@ such as `list_sources`, `vector_search`, and `fetch_evidence`.
 - On Windows, run the HarborRAG shell commands in your WSL 2 distribution. Your
   assistant or IDE can run in Windows or inside WSL.
 - The MCP server reads with its own read-only Postgres and MinIO accounts.
-  The API's migrations create the Postgres role and its grants, and
-  `scripts/deployment/dev.sh up` sets the passwords as its last step, so there
-  is nothing to run after the Quick Start. If you started the stack another
-  way, set them from the checkout root once the API has migrated the database:
+  `scripts/deployment/dev.sh up` creates or refreshes them as its last step, so
+  there is nothing to run after the Quick Start. If you started the stack
+  another way, grant them from the checkout root:
 
   ```bash
   scripts/deployment/dev.sh mcp-access
@@ -123,7 +122,7 @@ If the client cannot list tools, try the [connection checks](clients.md#troubles
 - <a name="shared-corpus-access" id="shared-corpus-access"></a>[Shared corpus access](server-operations.md#shared-corpus-access)
 - <a name="container-image" id="container-image"></a>[Container image](server-operations.md#container-image)
 - <a name="read-only-database-and-object-store-accounts" id="read-only-database-and-object-store-accounts"></a>[Read-only database and object-store accounts](server-operations.md#read-only-database-and-object-store-accounts)
-- <a name="set-the-passwords" id="set-the-passwords"></a><a name="create-or-refresh-the-accounts" id="create-or-refresh-the-accounts"></a>[Set the passwords](server-operations.md#set-the-passwords)
+- <a name="create-or-refresh-the-accounts" id="create-or-refresh-the-accounts"></a>[Create or refresh the accounts](server-operations.md#create-or-refresh-the-accounts)
 - <a name="security-boundaries" id="security-boundaries"></a>[Security boundaries](server-operations.md#security-boundaries)
 
 ### Search and Explorer

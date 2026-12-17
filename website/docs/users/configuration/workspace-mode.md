@@ -31,10 +31,8 @@ inside HarborRAG is in [Tenant Isolation](../../developers/architecture/tenant-i
 - **Principal**: the user, service or runtime acting. `AccessContext` binds one
   `principal_id` to one `tenant_id`.
 - **Project**: a named group of connections inside a tenant, such as `default`.
-- **Connection**: one data source in a project. The HTTP API and the `harborrag`
-  commands name it by its connection ref, `PROJECT_ID/CONNECTION_ID`; the Python SDK and
-  the schedules declared in `config/sources/schedules.yaml` name it by its `source_key`,
-  such as `demo/handbook`. See [Connections](../connections.md#terms-used-on-this-page).
+- **Connection**: one data source in a project, named by its `source_key`, such as
+  `demo/handbook`. See [Connections](../connections.md#terms-used-on-this-page).
 - **Workspace**: control-plane wording for a tenant's settings, members, providers and
   projects. There are no workspace profiles: no searched `.harbor` directory and no
   `harborrag workspace use` command.
@@ -115,9 +113,7 @@ successful ingestion can still return no results; see
 ### Python SDK
 
 Build an `AccessContext` at the authenticated application boundary and reuse it.
-`connector_name` is the connection's `source_key`, looked up in the context's tenant. For a
-connection created through the API or the CLI it has the same `PROJECT_ID/CONNECTION_ID`
-form as the CLI's connection ref:
+`connector_name` is the connection's `source_key`, looked up in the context's tenant:
 
 ```python
 from harborrag_core.schemas.ids import TenantId
@@ -313,14 +309,13 @@ Changing `HARBORRAG_TENANT_ID` or the storage namespace prefix is not a migratio
 There is no one-call cascade. Revoke access first, stop new work, back up according to
 policy, and confirm the exact target before any deletion. The plan must cover:
 
-- control-plane projects, connections, schedules, providers, members, activity, jobs,
-  settings, ingestion runs, conversation memory, documents, document versions, source
-  scopes and run events;
+- control-plane projects, connections, providers, members, activity, jobs, settings,
+  ingestion runs, conversation memory, documents, document versions, source scopes and
+  run events;
 - the tenant's Qdrant collections, FalkorDB graph, and filesystem or S3 objects below its
   namespace prefix;
 - model-cache, budget, rate-limit and singleflight state, where configured;
-- Temporal Schedules, workflow histories and external backups, under their own
-  retention policies;
+- Temporal workflow histories and external backups, under their own retention policies;
 - identity-provider grants, API tokens, MCP keys and MCP tenant overrides.
 
 Deleting projections does not necessarily delete authoritative SQL or object-store data;
