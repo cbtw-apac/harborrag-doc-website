@@ -471,6 +471,7 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
         run: |
           set -euo pipefail
+          # shellcheck disable=SC2016  # $owner/$repo/$number are GraphQL variables, not shell ones
           ENABLE=$(gh api graphql \
             -f query='query($owner: String!, $repo: String!, $number: Int!) {
               repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
