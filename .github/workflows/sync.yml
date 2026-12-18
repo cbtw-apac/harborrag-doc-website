@@ -321,6 +321,12 @@ jobs:
           echo "Not synced: $FAILED (see the Reconcile step log)" > "$RUNNER_TEMP/fail-reason"
           echo "::error::not synced: $FAILED (see the Reconcile step log)"
           exit 1
+      - name: Record App token failure
+        if: failure() && (steps.sync-token.outcome == 'failure' || steps.approver-token.outcome == 'failure')
+        env:
+          APP: ${{ steps.sync-token.outcome == 'failure' && 'docs-sync' || 'docs-approver' }}
+        run: |
+          echo "GitHub App token could not be created for the $APP App: check the App installation and private key" > "$RUNNER_TEMP/fail-reason"
       - name: Notify Teams on failure
         if: failure()
         # Adaptive Card: why it failed (fail-reason), with which inputs (inputs.json), and links to logs / PR / commit.
