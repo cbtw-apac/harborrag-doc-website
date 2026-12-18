@@ -368,6 +368,8 @@ jobs:
 
 ### 6.2 Site side — `.github/workflows/sync.yml`
 
+The sketch below is the starting shape. The live workflow has moved on: all payload validation now sits in one "Read and check inputs" step, a dispatch must send every required field (see `01_Sync_Architecture.md` §5.2 and §8), and the Teams card shows the failure reason. Read `.github/workflows/sync.yml` for the current version.
+
 ```yaml
 name: Sync docs from HarborRAG
 on:
