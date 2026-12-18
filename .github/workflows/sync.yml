@@ -21,26 +21,63 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1  # this repo
         with: { path: site, persist-credentials: false }
       # ---- dispatch / manual: one version, taken from client_payload or inputs ----
-      - name: Resolve source ref            # validates payload: repo, channel, ref exists, sha matches
+      # Failure reporting: a step that fails on purpose writes one line to $RUNNER_TEMP/fail-reason;
+      # the Teams card shows it. Steps that fail otherwise leave it empty: the card points to the logs.
+      - name: Read and check inputs         # the only place that reads client_payload / inputs
+        id: in
+        if: github.event_name != 'schedule'
+        env:
+          PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          fail() { echo "$1" > "$RUNNER_TEMP/fail-reason"; echo "::error::$1"; exit 1; }
+
+          if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
+            # A dispatch must send every field: no defaults
+            get() { jq -r --arg k "$1" '.[$k] // "" | tostring' <<<"$PAYLOAD"; }
+            REF=$(get ref); CHANNEL=$(get channel); SHA=$(get sha)
+            PRODUCT_VERSION=$(get product_version); SOURCE_REPO=$(get source_repo)
+            PR_KEY=$PRODUCT_VERSION
+          else
+            REF=$INPUT_REF; CHANNEL=$INPUT_CHANNEL; SHA=""
+            PRODUCT_VERSION=auto; SOURCE_REPO=cbtw-apac/HarborRAG
+            PR_KEY=$REF
+          fi
+
+          # Saved before any check, so the failure card shows what was actually sent
+          jq -n --arg ref "$REF" --arg channel "$CHANNEL" --arg sha "$SHA" \
+            --arg product_version "$PRODUCT_VERSION" --arg source_repo "$SOURCE_REPO" \
+            '$ARGS.named' > "$RUNNER_TEMP/inputs.json"
+
+          if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
+            MISSING=$(jq -r '[to_entries[] | select(.value == "") | .key] | join(", ")' "$RUNNER_TEMP/inputs.json")
+            [ -z "$MISSING" ] || fail "Invalid dispatch payload: missing $MISSING"
+          fi
+          [ "$SOURCE_REPO" = cbtw-apac/HarborRAG ] || fail "Invalid dispatch payload: unexpected source_repo '$SOURCE_REPO'"
+          [[ "$CHANNEL" =~ ^(main|prerelease|stable)$ ]] || fail "Invalid channel '$CHANNEL'"
+          # Ref names only; blocks ls-remote glob patterns (*, ?, [) that could match several refs
+          [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || fail "Invalid ref '$REF'"
+          [ -z "$SHA" ] || [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid sha '$SHA'"
+          [[ "$PRODUCT_VERSION" =~ ^[A-Za-z0-9.+-]+$ ]] || fail "Invalid product_version '$PRODUCT_VERSION'"
+
+          # Every value matched a pattern above (no newline), so it is safe as a step output
+          {
+            echo "ref=$REF"; echo "channel=$CHANNEL"; echo "sha=$SHA"
+            echo "product_version=$PRODUCT_VERSION"; echo "branch=sync/$CHANNEL-$PR_KEY"
+          } >> "$GITHUB_OUTPUT"
+      - name: Resolve source ref            # ref must exist; a payload sha must match it
         id: src
         if: github.event_name != 'schedule'
         env:
-          REF: ${{ github.event.client_payload.ref || inputs.ref || 'main' }}
-          CHANNEL: ${{ github.event.client_payload.channel || inputs.channel }}
-          SOURCE_REPO: ${{ github.event.client_payload.source_repo || 'cbtw-apac/HarborRAG' }}
-          EXPECTED_SHA: ${{ github.event.client_payload.sha }}
+          REF: ${{ steps.in.outputs.ref }}
+          EXPECTED_SHA: ${{ steps.in.outputs.sha }}
           GH_TOKEN: ${{ github.token }}     # compare API; HarborRAG is public. If it goes private, use an App token with Contents: read on it
         run: |
           set -euo pipefail
-          [ "$SOURCE_REPO" = "cbtw-apac/HarborRAG" ] || { echo "unexpected source repo"; exit 1; }
-          [[ "$CHANNEL" =~ ^(main|prerelease|stable)$ ]] || { echo "invalid channel: $CHANNEL"; exit 1; }
+          fail() { echo "$1" > "$RUNNER_TEMP/fail-reason"; echo "::error::$1"; exit 1; }
           URL=https://github.com/cbtw-apac/HarborRAG.git
-
-          # Ref names only; blocks ls-remote glob patterns (*, ?, [) that could match several refs
-          [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "invalid ref: $REF"; exit 1; }
-          if [ -n "$EXPECTED_SHA" ]; then
-            [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid sha: $EXPECTED_SHA"; exit 1; }
-          fi
 
           # Keep the kind the caller asked for; a bare name tries tag first, then branch
           case "$REF" in
@@ -56,7 +93,7 @@ jobs:
               SHA=$(git ls-remote "$URL" "refs/tags/$NAME^{}" | cut -f1)
               [ -n "$SHA" ] || SHA=$(git ls-remote "$URL" "refs/tags/$NAME" | cut -f1)
               if [ -n "$SHA" ] && [ -n "$EXPECTED_SHA" ] && [ "$SHA" != "$EXPECTED_SHA" ]; then
-                echo "tag sha mismatch: expected=$EXPECTED_SHA actual=$SHA"; exit 1
+                fail "Tag $NAME points to ${SHA:0:7}, not the sent sha ${EXPECTED_SHA:0:7}"
               fi
             else
               TIP=$(git ls-remote "$URL" "refs/heads/$NAME" | cut -f1)
@@ -65,7 +102,7 @@ jobs:
                 STATUS=$(gh api "repos/cbtw-apac/HarborRAG/compare/$EXPECTED_SHA...$TIP" --jq .status)
                 case "$STATUS" in
                   identical|ahead) SHA=$EXPECTED_SHA ;;
-                  *) echo "sha $EXPECTED_SHA is not on $NAME (compare: $STATUS)"; exit 1 ;;
+                  *) fail "Sent sha ${EXPECTED_SHA:0:7} is not on branch $NAME (compare: $STATUS)" ;;
                 esac
               else
                 SHA=$TIP
@@ -74,8 +111,8 @@ jobs:
             [ -z "$SHA" ] || break
           done
 
-          [ -n "$SHA" ] || { echo "ref not found: $REF"; exit 1; }
-          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "unexpected ls-remote output: $SHA"; exit 1; }
+          [ -n "$SHA" ] || fail "Ref $REF not found in HarborRAG"
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Unexpected ls-remote output for $REF"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1     # HarborRAG, full tree (links to files outside docs/ must exist)
         if: github.event_name != 'schedule'
@@ -91,12 +128,13 @@ jobs:
         if: github.event_name != 'schedule'
         working-directory: site/scripts/ingest
         env:
-          CHANNEL: ${{ github.event.client_payload.channel || inputs.channel }}
-          PRODUCT_VERSION: ${{ github.event.client_payload.product_version || 'auto' }}
-          SOURCE_REF: ${{ github.event.client_payload.ref || inputs.ref }}
+          CHANNEL: ${{ steps.in.outputs.channel }}
+          PRODUCT_VERSION: ${{ steps.in.outputs.product_version }}
+          SOURCE_REF: ${{ steps.in.outputs.ref }}
           SOURCE_SHA: ${{ steps.src.outputs.sha }}
           FORCE: ${{ inputs.force && '--force' || '' }}
         run: |
+          set -euo pipefail
           FORCE_ARGS=()
           if [ -n "$FORCE" ]; then FORCE_ARGS+=("$FORCE"); fi
 
@@ -201,10 +239,10 @@ jobs:
           author: ${{ steps.bot.outputs.identity }}
           committer: ${{ steps.bot.outputs.identity }}
           path: site
-          branch: ${{ github.event_name == 'schedule' && 'sync/reconcile' || format('sync/{0}-{1}', github.event.client_payload.channel || inputs.channel, github.event.client_payload.product_version || inputs.ref) }}
+          branch: ${{ github.event_name == 'schedule' && 'sync/reconcile' || steps.in.outputs.branch }}
           delete-branch: true
-          commit-message: "${{ github.event_name == 'schedule' && 'sync: nightly reconcile with HarborRAG' || format('sync: HarborRAG {0} @ {1}', github.event.client_payload.ref || inputs.ref, steps.src.outputs.sha) }}"
-          title: "${{ github.event_name == 'schedule' && '[sync] nightly reconcile' || format('[sync] {0} ← {1}', github.event.client_payload.channel || inputs.channel, github.event.client_payload.ref || inputs.ref) }}"
+          commit-message: "${{ github.event_name == 'schedule' && 'sync: nightly reconcile with HarborRAG' || format('sync: HarborRAG {0} @ {1}', steps.in.outputs.ref, steps.src.outputs.sha) }}"
+          title: "${{ github.event_name == 'schedule' && '[sync] nightly reconcile' || format('[sync] {0} ← {1}', steps.in.outputs.channel, steps.in.outputs.ref) }}"
           body: "Automated. Source: ${{ github.event.client_payload.run_url || 'manual/cron' }}. Content PRs belong in cbtw-apac/HarborRAG."
           labels: automation
       # Enable auto-merge only when it is off and no person turned it off (a maintainer may be holding
@@ -280,22 +318,25 @@ jobs:
         env:
           FAILED: ${{ steps.reconcile.outputs.failed }}
         run: |
+          echo "Not synced: $FAILED (see the Reconcile step log)" > "$RUNNER_TEMP/fail-reason"
           echo "::error::not synced: $FAILED (see the Reconcile step log)"
           exit 1
+      - name: Record App token failure
+        if: failure() && (steps.sync-token.outcome == 'failure' || steps.approver-token.outcome == 'failure')
+        env:
+          APP: ${{ steps.sync-token.outcome == 'failure' && 'docs-sync' || 'docs-approver' }}
+        run: |
+          echo "GitHub App token could not be created for the $APP App: check the App installation and private key" > "$RUNNER_TEMP/fail-reason"
       - name: Notify Teams on failure
         if: failure()
-        # Adaptive Card: what failed, with which inputs, and one-click links to the logs / PR / source commit.
+        # Adaptive Card: why it failed (fail-reason), with which inputs (inputs.json), and links to logs / PR / commit.
         continue-on-error: true
         env:
           WEBHOOK: ${{ secrets.TEAMS_WEBHOOK_URL }}
-          CHANNEL: ${{ github.event.client_payload.channel || inputs.channel || 'main' }}
-          SOURCE_REF: ${{ github.event.client_payload.ref || inputs.ref || 'main' }}
           SOURCE_SHA: ${{ steps.src.outputs.sha }}
-          PRODUCT_VERSION: ${{ github.event.client_payload.product_version || 'auto' }}
           PR_URL: ${{ steps.pr.outputs.pull-request-url }}
           PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
-          REASON: ${{ github.event.client_payload.reason }}
-          FAILED: ${{ steps.reconcile.outputs.failed }}
+          DISPATCH_REASON: ${{ github.event.client_payload.reason }}
           TARGETS: ${{ steps.discover.outputs.targets }}
         run: |
           set -euo pipefail
@@ -303,11 +344,14 @@ jobs:
             echo "TEAMS_WEBHOOK_URL not set, skipping notification"
             exit 0
           fi
+          # Both absent on schedule, or when the run failed before "Read and check inputs"
+          INPUTS=$(cat "$RUNNER_TEMP/inputs.json" 2>/dev/null || echo '{}')
+          FAIL_REASON=$(cat "$RUNNER_TEMP/fail-reason" 2>/dev/null || true)
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           case "$GITHUB_EVENT_NAME" in
             workflow_dispatch)   TRIGGER="Manual run" ;;
             repository_dispatch)
-              case "${REASON:-}" in
+              case "${DISPATCH_REASON:-}" in
                 release)           TRIGGER="HarborRAG release" ;;
                 push)              TRIGGER="HarborRAG docs push" ;;
                 workflow_dispatch) TRIGGER="HarborRAG manual dispatch" ;;
@@ -323,19 +367,17 @@ jobs:
             --arg attempt "$GITHUB_RUN_ATTEMPT" \
             --arg actor "$GITHUB_ACTOR" \
             --arg trigger "$TRIGGER" \
-            --arg channel "$CHANNEL" \
-            --arg ref "$SOURCE_REF" \
+            --argjson in "$INPUTS" \
+            --arg reason "$FAIL_REASON" \
             --arg sha "${SOURCE_SHA:-}" \
-            --arg version "$PRODUCT_VERSION" \
             --arg pr_url "${PR_URL:-}" \
             --arg pr_no "${PR_NUMBER:-}" \
             --arg event "$GITHUB_EVENT_NAME" \
-            --arg failed "${FAILED:-}" \
             --arg targets "${TARGETS:-[]}" \
             --arg time "$(TZ=Asia/Ho_Chi_Minh date '+%Y-%m-%d %H:%M (GMT+7)')" \
             '
-            ($sha | if . == "" then "not resolved" else .[0:7] end) as $short_sha
-            | {
+            def dash: if . == "" or . == null then "—" else . end;
+            {
               type: "message",
               attachments: [{
                 contentType: "application/vnd.microsoft.card.adaptive",
@@ -351,27 +393,29 @@ jobs:
                       bleed: true,
                       items: [
                         { type: "TextBlock", text: "❌ Documentation sync failed", weight: "Bolder", size: "Large", wrap: true },
-                        { type: "TextBlock", text: "\($repo) · run #\($run_no) (attempt \($attempt))", isSubtle: true, spacing: "None", wrap: true }
+                        { type: "TextBlock", text: "\($repo) · run #\($run_no) (attempt \($attempt))", isSubtle: true, spacing: "None", wrap: true },
+                        { type: "TextBlock", text: (if $reason == "" then "Reason not recorded: see the run logs" else $reason end), weight: "Bolder", wrap: true }
                       ]
                     },
                     {
                       type: "TextBlock",
                       wrap: true,
                       spacing: "Medium",
-                      text: "Hello team, the sync of HarborRAG docs into the documentation website did not complete. Could someone please take a look at the run logs? Thank you!"
+                      text: "Hello team, the sync of HarborRAG docs into the documentation website did not complete. Could someone please take a look? Thank you!"
                     },
                     {
                       type: "FactSet",
                       spacing: "Medium",
                       facts: (
                         (if $event == "schedule" then [
-                          { title: "Checked",       value: ($targets | fromjson? // [] | map(.key) | join(", ") | if . == "" then "—" else . end) },
-                          { title: "Failed",        value: (if $failed == "" then "— (failed before/after reconcile, see logs)" else $failed end) }
+                          { title: "Checked",         value: ($targets | fromjson? // [] | map(.key) | join(", ") | dash) }
                         ] else [
-                          { title: "Channel",         value: $channel },
-                          { title: "Source ref",      value: $ref },
-                          { title: "Source commit",   value: $short_sha },
-                          { title: "Product version", value: $version }
+                          # As sent (or typed), checked or not; the resolved sha wins once known
+                          { title: "Source repo",     value: ($in.source_repo | dash) },
+                          { title: "Channel",         value: ($in.channel | dash) },
+                          { title: "Source ref",      value: ($in.ref | dash) },
+                          { title: "Source commit",   value: ((if $sha != "" then $sha else $in.sha // "" end)[0:7] | dash) },
+                          { title: "Product version", value: ($in.product_version | dash) }
                         ] end)
                         + [
                           { title: "Trigger",     value: $trigger },
