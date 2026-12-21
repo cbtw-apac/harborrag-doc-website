@@ -234,7 +234,7 @@ def _tag_scan_line(prose_line: str) -> str:
     """
     line = BLOCK_PREFIX_RE.sub(_blank, prose_line, count=1)
     line = LINK_DESTINATION_RE.sub(_blank, line)
-    line = AUTOLINK_RE.sub(_blank, line)
+    line = AUTOLINK_RE.sub(_mask_text, line)
 
     return HTML_COMMENT_OPEN_RE.sub(_blank, line)
 

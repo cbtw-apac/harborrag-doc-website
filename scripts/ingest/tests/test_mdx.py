@@ -313,6 +313,7 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         "a < <!-- c -->\n",
         "a < `x`\n",
         "a < \\\\\n",
+        "a < <https://x.y>\n",
         # A comment on a tag-only line keeps it a block.
         "<details> <!-- c -->\n\nx\n\n</details>\n",
         "- - <b>x</b>\n",
