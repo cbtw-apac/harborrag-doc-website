@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from bisect import bisect_right
+from dataclasses import dataclass
 from pathlib import Path
 
 from ingest.frontmatter import FENCE_RE
@@ -32,12 +34,22 @@ EOL_ANGLE_RE = re.compile(r"<\r?\n?\Z")
 CURLY_BRACE_RE = re.compile(r"\{")
 #: Inline code spans (`` `x` ``) - their content is literal, never rewritten.
 INLINE_CODE_RE = re.compile(r"(`+)(?:(?!\1).)+?\1")
-#: Inline code spans, but allowed to cross line breaks within a paragraph (never a blank line).
-MULTILINE_CODE_RE = re.compile(r"(`+)(?:(?!\1)(?!\n[ \t]*\n)[\s\S])+?\1")
+#: A run of backticks: opens a code span closed by the next run of the same length.
+BACKTICKS_RE = re.compile(r"`+")
 
 #: An HTML / JSX tag in prose: ``<details markdown="1">``, ``</span>``, ``<Foo />``.
-#: Not an autolink: ``<https://x>`` has a ``:`` right after the name.
-TAG_RE = re.compile(r"<(?P<close>/)?(?P<name>[A-Za-z][\w.:-]*)(?:\s[^<>]*?)?(?P<self>/)?>")
+#: Not an autolink: ``<https://x>`` has a ``:`` right after the name. A quoted attribute
+#: value may hold ``>``: ``<p title="a>b">`` is one tag.
+TAG_RE = re.compile(
+    r"<(?P<close>/)?(?P<name>[A-Za-z][\w.:-]*)"
+    r"(?P<attrs>\s(?:\"[^\"]*\"|'[^']*'|[^<>\"'/]|/(?!>))*)?(?P<self>/)?>"
+)
+#: Attributes JSX accepts: names, each with no value or a ``"..."``, ``'...'`` or ``{...}``
+#: one. ``<p align=center>`` (common in GitHub READMEs) fails in MDX.
+JSX_ATTRS_RE = re.compile(
+    r"(?:\s*[A-Za-z_:$][\w:.$-]*(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|\{[^{}]*\}))?)*\s*"
+)
+UNQUOTED_VALUE_RE = re.compile(r"=\s*[^\s\"'{]")
 #: ``<`` that starts a tag, a closing tag or ``<!...>``; MDX fails unless a whole tag follows.
 TAG_START_RE = re.compile(r"<(?=[A-Za-z/!])")
 #: ``\<``, ``\{``, ``\\``: backslash escapes (CommonMark), plain text in MDX.
@@ -205,14 +217,114 @@ def _without_fences(text: str) -> str:
     return "".join(lines)
 
 
+def _starts_block(line: str, opener_line: str, in_list: bool) -> bool:
+    """Whether ``line`` cannot be part of the paragraph ``opener_line`` is in.
+
+    A code span ends with its paragraph: at a blank line, a heading, a thematic break, a
+    tag-only line, a line starting with a tag MDX cannot read (``<b y``), a new list item
+    (a bullet or ``1.``; with ``in_list``, any number) or a deeper blockquote, and a span
+    opened in a heading ends with its line. A line with fewer ``>`` is a lazy
+    continuation, and so is ``2024. It`` outside a list.
+    """
+    quote = QUOTE_PREFIX_RE.match(line)[0]
+    opener_quote = QUOTE_PREFIX_RE.match(opener_line)[0]
+    content = line[len(quote) :].strip(MD_WHITESPACE)
+    opener = opener_line[len(opener_quote) :]
+    # MDX reads the tags a line starts with as a block; one it cannot read fails there.
+    rest = content
+    while (tag := TAG_RE.match(rest)) and not _attribute_failure(tag):
+        rest = rest[tag.end() :].lstrip(" \t")
+    broken_tag = re.match(r"<[A-Za-z/]", rest) and not AUTOLINK_RE.match(rest)
+
+    return (
+        not content
+        or bool(ATX_HEADING_RE.match(opener.lstrip(" \t")))  # a heading is one line
+        or quote.count(">") > opener_quote.count(">")
+        or bool(ATX_HEADING_RE.match(content) or THEMATIC_OR_SETEXT_RE.match(content))
+        or bool(NEW_LIST_ITEM_RE.match(content) or (in_list and LIST_ITEM_RE.match(content)))
+        or _is_tag_only(INLINE_CODE_RE.sub(_mask_text, line))
+        or bool(broken_tag)
+    )
+
+
+def _open_lists(lines: list[str]) -> list[bool]:
+    """Per line: whether a list is open there (as ``_list_content``, without paragraphs).
+
+    A list item opens it; an unindented line after a blank line ends it.
+    """
+    result = []
+    list_open = False
+    after_blank = True
+    for line in lines:
+        content = QUOTE_PREFIX_RE.sub("", line, count=1).strip(MD_WHITESPACE)
+        if content and LIST_ITEM_RE.match(content):
+            list_open = True
+        elif content and after_blank and not INDENTED_RE.match(line):
+            list_open = False
+        result.append(list_open)
+        after_blank = not content
+
+    return result
+
+
+def _mask_code_spans(text: str) -> str:
+    """Mask inline code spans (``TEXT_MASK``), also spans across lines of one paragraph.
+
+    A backtick run is closed by the next run of the same length, unless a line in between
+    starts a new block (``_starts_block``): then the run is plain text, so a tag after an
+    unclosed backtick in the next list item or heading is still checked.
+    """
+    lines = _split_lines(text)
+    open_lists = _open_lists(lines)
+    line_starts = [0]
+    for line in lines:
+        line_starts.append(line_starts[-1] + len(line))
+    no_closer: set[int] = set()  # run lengths with no closing run left in the text
+    parts = []
+    done = 0
+    position = 0
+    while opener := BACKTICKS_RE.search(text, position):
+        length = len(opener[0])
+        closer = None
+        if length not in no_closer:
+            closer = re.compile(rf"(?<!`)`{{{length}}}(?!`)").search(text, opener.end())
+            if closer is None:
+                no_closer.add(length)
+        in_list = open_lists[bisect_right(line_starts, opener.start()) - 1]
+        if closer is None or _crosses_block(text, opener.start(), closer.start(), in_list):
+            position = opener.end()  # no closing run in this paragraph: plain backticks
+            continue
+        parts.append(text[done : opener.start()])
+        parts.append(re.sub(r"[^\n]", TEXT_MASK, text[opener.start() : closer.end()]))
+        done = position = closer.end()
+    parts.append(text[done:])
+
+    return "".join(parts)
+
+
+def _crosses_block(text: str, start: int, end: int, in_list: bool) -> bool:
+    """Whether ``text[start:end]`` runs into a line that starts a new block."""
+    line_start = text.rfind("\n", 0, start) + 1
+    opener_line = text[line_start : text.find("\n", start) + 1 or len(text)]
+    newline = text.find("\n", start, end)
+    while newline != -1:
+        next_end = text.find("\n", newline + 1)
+        line = text[newline + 1 : next_end + 1 if next_end != -1 else len(text)]
+        if _starts_block(line, opener_line, in_list):
+            return True
+        newline = text.find("\n", newline + 1, end)
+
+    return False
+
+
 def _prose_only(text: str) -> str:
     """Return ``text`` with fenced blocks blanked out, and inline code, backslash escapes
     (``\\<``) and closed HTML comments masked (``TEXT_MASK``, ``COMMENT_MASK``).
 
-    Inline code may span lines (CommonMark allows it inside one paragraph), so it
-    is matched on the whole text, not line by line.
+    Inline code may span lines of one paragraph, so it is matched on the whole text, not
+    line by line (see ``_mask_code_spans``).
     """
-    prose = MULTILINE_CODE_RE.sub(_mask_text, _without_fences(text))
+    prose = _mask_code_spans(_without_fences(text))
     prose = BACKSLASH_ESCAPE_RE.sub(_mask_text, prose)
 
     return HTML_COMMENT_RE.sub(_mask_comment, prose)
@@ -291,9 +403,10 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
 
     Tags are matched on the whole paragraph, so ``<a\\n href="x">`` is one tag.
     Void elements and ``<Foo />`` need no closing tag. A closing tag with no
-    opening tag in its paragraph, and a tag left open inside another
-    (``<b><i>x</b>``), are errors too. A tag on a tag-only line may close in a
-    later paragraph, but in the same block (see ``flow_tags``).
+    opening tag in its paragraph, a tag left open inside another (``<b><i>x</b>``),
+    a tag crossing emphasis (``*a <b>x*</b>``) and an unquoted attribute value are
+    errors too. A tag on a tag-only line may close in a later paragraph, but in the
+    same block (see ``flow_tags``).
     """
     failures: list[tuple[int, str]] = []
     table_rows = _table_lines(source_lines)
@@ -373,6 +486,16 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
     return failures
 
 
+def _attribute_failure(tag: re.Match[str]) -> str | None:
+    """The failure for a tag whose attributes JSX rejects, else ``None``."""
+    attrs = tag["attrs"] or ""
+    if JSX_ATTRS_RE.fullmatch(attrs):
+        return None
+    if UNQUOTED_VALUE_RE.search(attrs):
+        return f"unquoted attribute value in '<{tag['name']}>'"
+    return f"invalid attribute in '<{tag['name']}>'"
+
+
 def _check_flow_tags(
     line_number: int,
     line: str,
@@ -382,6 +505,8 @@ def _check_flow_tags(
 ) -> None:
     """Match the tags of a tag-only line against ``flow_tags``; append failures."""
     for tag in TAG_RE.finditer(line):
+        if failure := _attribute_failure(tag):
+            failures.append((line_number, failure))
         name = tag["name"]
         if tag["self"] or (not tag["close"] and name.lower() in VOID_TAGS):
             continue
@@ -394,6 +519,139 @@ def _check_flow_tags(
                 failures.append((inner[1], f"unclosed '<{name}>' block"))
         else:
             failures.append((line_number, f"unexpected '</{name}>' in prose"))
+
+
+#: A run of ``*`` or ``_``: may open or close emphasis (``*a*``) or strong (``**a**``).
+DELIMITER_RUN_RE = re.compile(r"\*+|_+")
+
+
+@dataclass
+class _Delimiter:
+    """A run of ``*`` or ``_`` in the delimiter algorithm of ``_emphasis_spans``."""
+
+    char: str
+    start: int
+    length: int
+    left: int  # markers not used yet
+    can_open: bool
+    can_close: bool
+    order: int  # index in the text's runs, kept when others are removed
+
+
+def _char_kind(char: str) -> str:
+    """``"space"``, ``"punct"`` or ``"other"``, as CommonMark's flanking rules see ``char``.
+
+    The masks stand for backticks, ``\\x`` and ``<!-- -->``, so they count as punctuation.
+    """
+    if not char or char.isspace():
+        return "space"
+    if char in (TEXT_MASK, COMMENT_MASK) or unicodedata.category(char)[0] in "PS":
+        return "punct"
+    return "other"
+
+
+def _emphasis_spans(text: str, skip: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """``(start, end)`` of each emphasis or strong span in ``text``, delimiters included.
+
+    CommonMark's delimiter algorithm ("process emphasis") as micromark (MDX's parser) runs
+    it, without links. Runs inside ``skip`` (tags) are not delimiters. ``2 * 3 * 4`` and
+    ``snake_case`` have none.
+    """
+    skip_starts = [start for start, _ in skip]  # sorted, not overlapping
+    delimiters: list[_Delimiter] = []
+    for run in DELIMITER_RUN_RE.finditer(text):
+        inside = bisect_right(skip_starts, run.start()) - 1
+        if inside >= 0 and run.start() < skip[inside][1]:
+            continue
+        before = _char_kind(text[run.start() - 1] if run.start() else "")
+        after = _char_kind(text[run.end()] if run.end() < len(text) else "")
+        left = after != "space" and (after != "punct" or before != "other")
+        right = before != "space" and (before != "punct" or after != "other")
+        if run[0][0] == "*":
+            can_open, can_close = left, right
+        else:  # "_" may not open or close inside a word
+            can_open = left and (not right or before == "punct")
+            can_close = right and (not left or after == "punct")
+        length = len(run[0])
+        delimiters.append(
+            _Delimiter(run[0][0], run.start(), length, length, can_open, can_close, len(delimiters))
+        )
+
+    spans = []
+    # Lowest ``order`` worth searching for an opener, per (char, closer can open, left % 3):
+    # below it, a search already failed ("openers_bottom" in the spec). Keeps this linear.
+    bottom: dict[tuple[str, bool, int], int] = {}
+    index = 0
+    while index < len(delimiters):
+        closer = delimiters[index]
+        if not closer.can_close:
+            index += 1
+            continue
+        key = (closer.char, closer.can_open, closer.left % 3)
+        found = None
+        back = index - 1
+        while back >= 0 and delimiters[back].order > bottom.get(key, -1):
+            opener = delimiters[back]
+            # The "multiple of 3" rule: ``*a**b*`` is not ``*a*`` + ``*b*``. As in micromark
+            # (MDX's parser), it uses what is left of each run, not its original length.
+            both_ways = opener.can_close or closer.can_open
+            odd = both_ways and (opener.left + closer.left) % 3 == 0
+            if (
+                opener.char == closer.char
+                and opener.can_open
+                and opener.left
+                and not (odd and (opener.left % 3 or closer.left % 3))
+            ):
+                found = back
+                break
+            back -= 1
+        if found is None:
+            bottom[key] = delimiters[index - 1].order if index else -1
+            if closer.can_open:
+                index += 1
+            else:
+                del delimiters[index]  # neither closes nor may open: done with it
+            continue
+        opener = delimiters[found]
+        use = 2 if opener.left >= 2 and closer.left >= 2 else 1
+        opener.left -= use
+        used_before = closer.length - closer.left
+        spans.append((opener.start + opener.left, closer.start + used_before + use))
+        closer.left -= use
+        del delimiters[found + 1 : index]  # delimiters between them can no longer match
+        index = found + 1
+        if not opener.left:
+            del delimiters[found]
+            index = found
+        if not closer.left:
+            del delimiters[index]
+
+    return spans
+
+
+def _innermost_spans(
+    positions: list[int], spans: list[tuple[int, int]]
+) -> dict[int, tuple[int, int] | None]:
+    """The innermost span holding each of the sorted ``positions``, or ``None``.
+
+    Emphasis spans nest, so two positions are in the same emphasis exactly when their
+    innermost spans are the same.
+    """
+    pending = sorted(spans, key=lambda span: (span[0], -span[1]))
+    stack: list[tuple[int, int]] = []
+    result: dict[int, tuple[int, int] | None] = {}
+    index = 0
+    for position in positions:
+        while index < len(pending) and pending[index][0] <= position:
+            while stack and stack[-1][1] <= pending[index][0]:
+                stack.pop()
+            stack.append(pending[index])
+            index += 1
+        while stack and stack[-1][1] <= position:
+            stack.pop()
+        result[position] = stack[-1] if stack else None
+
+    return result
 
 
 def _check_paragraph(paragraph: list[tuple[int, str]], failures: list[tuple[int, str]]) -> None:
@@ -415,23 +673,34 @@ def _check_paragraph(paragraph: list[tuple[int, str]], failures: list[tuple[int,
     def _line_at(position: int) -> int:
         return paragraph[bisect_right(starts, position) - 1][0]
 
-    tag_starts = set()
-    open_tags: list[tuple[str, int]] = []
-    for tag in TAG_RE.finditer(text):
-        tag_starts.add(tag.start())
+    tags = list(TAG_RE.finditer(text))
+    tag_starts = {tag.start() for tag in tags}
+    # The emphasis around each tag: a tag must open and close in the same one.
+    emphasis = _innermost_spans(
+        [tag.start() for tag in tags], _emphasis_spans(text, [tag.span() for tag in tags])
+    )
+
+    open_tags: list[tuple[str, int, int]] = []  # (name, line_number, position)
+    for tag in tags:
+        if failure := _attribute_failure(tag):
+            failures.append((_line_at(tag.start()), failure))
         name = tag["name"]
         if tag["self"] or (not tag["close"] and name.lower() in VOID_TAGS):
             continue  # ``<br>`` / ``<Foo />`` need no closing tag; ``</br>`` is still stray
         line_number = _line_at(tag.start())
         if not tag["close"]:
-            open_tags.append((name, line_number))
-        elif any(open_name == name for open_name, _ in open_tags):
+            open_tags.append((name, line_number, tag.start()))
+        elif any(open_name == name for open_name, _, _ in open_tags):
             while (inner := open_tags.pop())[0] != name:
                 failures.append((inner[1], f"unclosed '<{inner[0]}>' before '</{name}>'"))
+            if emphasis[inner[2]] != emphasis[tag.start()]:  # ``*a <b>x*</b>``
+                failures.append((inner[1], f"'<{name}>' crosses emphasis ('*' or '_')"))
         else:
             failures.append((line_number, f"unexpected '</{name}>' in prose"))
 
-    failures.extend((line_no, f"unclosed '<{name}>' in paragraph") for name, line_no in open_tags)
+    failures.extend(
+        (line_no, f"unclosed '<{name}>' in paragraph") for name, line_no, _ in open_tags
+    )
 
     for start in TAG_START_RE.finditer(text):
         if start.start() not in tag_starts:  # ``x <a`` at the end, ``<ftp://x>``, ``<!DOCTYPE``
@@ -458,6 +727,8 @@ def find_mdx_unsafe(source_path: Path, text: str) -> list[str]:
     - a tag opened on a line with text and not closed in that paragraph, e.g.
       ``<details><summary>x</summary>`` on one line with ``</details>`` further down.
     - a tag on a line of its own (``<details>``) not closed in the same block.
+    - an attribute value that is not quoted or ``{...}`` (``<p align=center>``).
+    - a tag that opens and closes on different sides of emphasis (``*a <b>x*</b>``).
 
     Fenced blocks, inline code (including spans across lines), backslash escapes and
     closed HTML comments are not scanned for these.
