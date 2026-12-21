@@ -338,6 +338,7 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
           DISPATCH_REASON: ${{ github.event.client_payload.reason }}
           TARGETS: ${{ steps.discover.outputs.targets }}
+          FAILED: ${{ steps.reconcile.outputs.failed }}
         run: |
           set -euo pipefail
           if [ -z "${WEBHOOK:-}" ]; then
@@ -374,6 +375,7 @@ jobs:
             --arg pr_no "${PR_NUMBER:-}" \
             --arg event "$GITHUB_EVENT_NAME" \
             --arg targets "${TARGETS:-[]}" \
+            --arg failed "${FAILED:-}" \
             --arg time "$(TZ=Asia/Ho_Chi_Minh date '+%Y-%m-%d %H:%M (GMT+7)')" \
             '
             def dash: if . == "" or . == null then "—" else . end;
@@ -408,7 +410,8 @@ jobs:
                       spacing: "Medium",
                       facts: (
                         (if $event == "schedule" then [
-                          { title: "Checked",         value: ($targets | fromjson? // [] | map(.key) | join(", ") | dash) }
+                          { title: "Checked",         value: ($targets | fromjson? // [] | map(.key) | join(", ") | dash) },
+                          { title: "Failed",          value: ($failed | dash) }
                         ] else [
                           # As sent (or typed), checked or not; the resolved sha wins once known
                           { title: "Source repo",     value: ($in.source_repo | dash) },
