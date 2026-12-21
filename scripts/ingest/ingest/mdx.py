@@ -23,10 +23,11 @@ ONE_COMMENT_LINE_RE = re.compile(r"^<!--(?:(?!-->).)*-->$")
 #: ``<`` that MDX would try to read as a tag but cannot: ``<=``, ``<5``, ``<-``.
 #: A letter, ``/`` or ``!`` starts a real tag or comment; whitespace makes it plain text.
 #: A ``<`` with nothing after it on its line is checked per paragraph (``EOL_ANGLE_RE``).
-ANGLE_BRACKET_RE = re.compile(r"<(?=[^A-Za-z/!\s])")
-#: ``<`` followed only by whitespace up to the end of the line: text if the paragraph goes
-#: on in the next line, an error if the paragraph (or the file) ends there.
-EOL_ANGLE_RE = re.compile(r"<\s*\Z")
+ANGLE_BRACKET_RE = re.compile(r"<(?=[^A-Za-z/! \t\r\n])")
+#: A bare ``<`` right before the line break: text if the paragraph goes on in the next
+#: line, an error if the paragraph (or the file) ends there. ``a < `` (spaces after it) is
+#: text, except where MDX trims them first: the end of a heading or a table cell.
+EOL_ANGLE_RE = re.compile(r"<\r?\n?\Z")
 CURLY_BRACE_RE = re.compile(r"\{")
 #: Inline code spans (`` `x` ``) - their content is literal, never rewritten.
 INLINE_CODE_RE = re.compile(r"(`+)(?:(?!\1).)+?\1")
@@ -44,6 +45,9 @@ BACKSLASH_ESCAPE_RE = re.compile(r"\\[!-/:-@\[-`{-~]")
 VOID_TAGS = frozenset({"img", "br", "hr", "source", "input"})
 #: Blockquote and list markers in front of a line's content: ``> ``, ``- ``, ``1. ``.
 BLOCK_PREFIX_RE = re.compile(r"^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d+[.)])[ \t]+)*")
+#: Whitespace for block structure: CommonMark counts spaces and tabs (and the line ending),
+#: not NBSP or U+2028, which are text: ``str.strip()`` would drop them too.
+MD_WHITESPACE = " \t\r\n"
 #: A line and its ``\n``. ``str.splitlines`` also splits on ``\r``, ``\f``, U+2028 ...,
 #: which ``_blank`` turns into spaces: both texts must split the same way.
 LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")
@@ -221,7 +225,7 @@ def _is_tag_only(line: str) -> bool:
     not. A comment (``{/* x */}`` in MDX) does not make the line inline.
     """
     content = BLOCK_PREFIX_RE.sub("", line, count=1).replace(COMMENT_MASK, "")
-    return bool(TAG_RE.search(content)) and not TAG_RE.sub("", content).strip()
+    return bool(TAG_RE.search(content)) and not TAG_RE.sub("", content).strip(MD_WHITESPACE)
 
 
 def _tag_scan_line(prose_line: str) -> str:
@@ -246,7 +250,7 @@ def _table_lines(lines: list[str]) -> set[int]:
     """
     rows: set[int] = set()
     for index, line in enumerate(lines):
-        content = QUOTE_PREFIX_RE.sub("", line, count=1).strip()
+        content = QUOTE_PREFIX_RE.sub("", line, count=1).strip(MD_WHITESPACE)
         if index == 0 or not TABLE_DELIMITER_RE.match(content) or index - 1 in rows:
             continue
         header = QUOTE_PREFIX_RE.sub("", lines[index - 1], count=1)
@@ -254,7 +258,7 @@ def _table_lines(lines: list[str]) -> set[int]:
             continue
         rows.update((index - 1, index))
         for body in range(index + 1, len(lines)):
-            if not QUOTE_PREFIX_RE.sub("", lines[body], count=1).strip():
+            if not QUOTE_PREFIX_RE.sub("", lines[body], count=1).strip(MD_WHITESPACE):
                 break
             rows.add(body)
 
@@ -290,6 +294,7 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
     table_rows = _table_lines(source_lines)
     paragraph: list[tuple[int, str]] = []  # (line_number, text to scan)
     in_list = False
+    list_open = False  # a list item was seen, and no unindented block has ended the list
     depth = 0  # blockquote depth of the current paragraph
     # Tags on tag-only lines (``<details>``): (name, line_number, block). MDX lets them span
     # paragraphs, but they must close in the same block: same blockquote depth, and inside
@@ -300,38 +305,49 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
         _check_paragraph(paragraph, failures)
         paragraph.clear()
 
+    def _list_content(source: str, stripped: str) -> bool:
+        """Whether a line starting a block is list content; an unindented one ends the list.
+
+        Indentation counts only after a list item: ``  <div>`` with no list around is not.
+        """
+        nonlocal list_open
+        if LIST_ITEM_RE.match(stripped):
+            list_open = True
+        elif not INDENTED_RE.match(source):
+            list_open = False
+        return list_open
+
     for index, (source, prose) in enumerate(zip(source_lines, prose_lines, strict=True)):
         line_number = index + 1
         quote = QUOTE_PREFIX_RE.match(source)[0]
-        stripped = source[len(quote) :].strip()
+        stripped = source[len(quote) :].strip(MD_WHITESPACE)
 
         # A blank line ends the paragraph, and so does a lone ">" in a blockquote. Blank is
         # judged on the source, so a line of only inline code is not blank. A line of exactly
         # one comment ends the paragraph too (see ``ONE_COMMENT_LINE_RE``).
-        if not BLOCK_PREFIX_RE.sub("", source, count=1).strip() or ONE_COMMENT_LINE_RE.match(
-            stripped
-        ):
+        blank = not BLOCK_PREFIX_RE.sub("", source, count=1).strip(MD_WHITESPACE)
+        if blank or ONE_COMMENT_LINE_RE.match(stripped):
             _end_paragraph()
             continue
         if _is_tag_only(prose):
             _end_paragraph()
-            block = (
-                quote.count(">"),
-                bool(LIST_ITEM_RE.match(stripped) or INDENTED_RE.match(source)),
-            )
+            block = (quote.count(">"), _list_content(source, stripped))
             _check_flow_tags(line_number, _tag_scan_line(prose), block, flow_tags, failures)
             continue
         # A table cell, a heading, a thematic break and a setext underline are blocks of
         # their own: each is checked alone.
+        # MDX trims a cell and a heading, so a "<" before trailing spaces is at their end.
         if index in table_rows:
             _end_paragraph()
+            _list_content(source, stripped)
             for cell in _tag_scan_line(prose).split("|"):
-                paragraph.append((line_number, cell))
+                paragraph.append((line_number, cell.rstrip(MD_WHITESPACE)))
                 _end_paragraph()
             continue
         if THEMATIC_OR_SETEXT_RE.match(stripped) or ATX_HEADING_RE.match(stripped):
             _end_paragraph()
-            paragraph.append((line_number, _tag_scan_line(prose)))
+            _list_content(source, stripped)
+            paragraph.append((line_number, _tag_scan_line(prose).rstrip(MD_WHITESPACE)))
             _end_paragraph()
             continue
 
@@ -343,7 +359,7 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
             _end_paragraph()
         if not paragraph:
             # A paragraph inside a list starts with a marker or is indented under one.
-            in_list = bool(LIST_ITEM_RE.match(stripped) or INDENTED_RE.match(source))
+            in_list = _list_content(source, stripped)
             depth = quote.count(">")
         paragraph.append((line_number, _tag_scan_line(prose)))
 

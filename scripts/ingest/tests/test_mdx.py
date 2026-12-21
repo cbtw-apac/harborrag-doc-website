@@ -165,6 +165,21 @@ def test_mdx_sanitize_skips_fenced_blocks():
         ("x <a\n", ["README.md:1: unexpected '<' in prose"]),
         ("a <b c\n\nd\n", ["README.md:1: unexpected '<' in prose"]),
         ("<!DOCTYPE html>\n", ["README.md:1: unexpected '<' in prose"]),
+        # Review #41 (round 3): NBSP and U+2028 are text, not whitespace, after "<".
+        ("a <\u00a0\n", ["README.md:1: unexpected '<' in prose"]),
+        ("a <\u00a0b\n", ["README.md:1: unexpected '<' in prose"]),
+        ("a <\r\n", ["README.md:1: unexpected '<' in prose"]),
+        # MDX trims a heading and a table cell, so "<" before trailing spaces ends them.
+        ("# a < \n", ["README.md:1: unexpected '<' in prose"]),
+        ("| a < | b |\n|---|---|\n", ["README.md:1: unexpected '<' in prose"]),
+        # A tag followed by NBSP is not alone on its line: it is inline.
+        (
+            "<div>\u00a0\n\nx\n\n</div>\n",
+            [
+                "README.md:1: unclosed '<div>' in paragraph",
+                "README.md:5: unexpected '</div>' in prose",
+            ],
+        ),
         # Inline code right after "<" is not whitespace: MDX fails on it.
         ("a <`x` b\n", ["README.md:1: unexpected '<' in prose"]),
         ("a <<!-- c --> b\n", ["README.md:1: unexpected '<' in prose"]),
@@ -314,6 +329,22 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         "a < `x`\n",
         "a < \\\\\n",
         "a < <https://x.y>\n",
+        # Review #41 (round 3): only a bare "<" before the line break ends a paragraph badly.
+        "a < \n",
+        "a <\t\n",
+        "a < ",
+        "a <  \n\nb\n",
+        "- a < \n- b\n",
+        "a < \n===\n",
+        # Indentation is list content only inside a list.
+        "  <div>\n\nx\n\n</div>\n",
+        " <details>\n\nx\n\n</details>\n",
+        "<div>\n\nx\n\n  </div>\n",
+        "  a <span>b\n2. c</span>\n",
+        "- a\n\n  <div>\n\n  x\n\n  </div>\n",
+        # A line of only NBSP or U+2028 is not blank: the paragraph goes on.
+        "x <span>a\n\u00a0\nb</span>\n",
+        "x <span>a\n\u2028\nb</span>\n",
         # A comment on a tag-only line keeps it a block.
         "<details> <!-- c -->\n\nx\n\n</details>\n",
         "- - <b>x</b>\n",

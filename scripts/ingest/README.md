@@ -49,20 +49,23 @@ Everything else in the checkout is treated as internal and never reaches the sit
    (line numbers as in the source file) on what MDX would reject or evaluate:
    - a `{` in prose;
    - a `<` that does not start a whole tag: `<=`, `<5`, `` <`x` ``, `x <a` with no `>`, `<!DOCTYPE`,
-     an autolink other than `<https://…>` / `<mailto:…>` (e.g. `<ftp://…>`, `<a@b.c>`), or a `<`
-     at the end of a paragraph, heading, list item, table cell or the file. `a < b`, `\<`, and a
-     `<` at the end of a line when the paragraph goes on in the next line are fine;
+     an autolink other than `<https://…>` / `<mailto:…>` (e.g. `<ftp://…>`, `<a@b.c>`), a `<`
+     followed by NBSP, or a bare `<` right before the line break at the end of a paragraph,
+     list item or the file. `a < b`, `\<`, `a < ` (spaces after it) and a bare `<` at the end of
+     a line when the paragraph goes on in the next line are fine; at the end of a heading or a
+     table cell, which MDX trims, `a < ` fails too;
    - a `<!--` without `-->` on the same line;
    - a tag opened on a line with text and not closed in the same paragraph
      (`<details><summary>…</summary>` on one line with `</details>` further down; put `<details>`
      on its own line instead), a tag left open inside another (`<b><i>x</b>`), or a stray
      closing tag (`</br>`);
    - a tag on a line of its own (`<details>`) not closed in the same block (the document, the
-     same list item or blockquote).
+     same list item or blockquote). Indentation puts a line in a list item only after a list
+     item: `  <div>` with no list around is in the document.
 
-   A paragraph ends at a blank line (also a lone `>`), a tag-only line, a line holding exactly
-   one comment, a bullet or an item numbered `1` (any number inside a list), a deeper
-   blockquote, a heading, a `---`/`***`/`===` line or a table row (each cell is checked on its
+   A paragraph ends at a blank line (spaces and tabs only, also a lone `>`), a tag-only line,
+   a line holding exactly one comment, a bullet or an item numbered `1` (any number inside a
+   list), a deeper blockquote, a heading, a `---`/`***`/`===` line or a table row (each cell is checked on its
    own). Fenced blocks, inline code (also across lines), backslash escapes, closed comments
    and `](<…>)` link targets are not scanned for tags.
 7. **links** (`links.py`, `anchors.py`): rewrite relative links to site links; files that are not
