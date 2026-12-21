@@ -87,6 +87,195 @@ def test_mdx_sanitize_skips_fenced_blocks():
         ),
         # A backtick left open at a blank line does not hide the next paragraph.
         ("a `b\n\nsee {x}\n", ["README.md:3: stray '{' in prose"]),
+        # A "<" at the very end of the file has nothing after it: MDX fails.
+        ("a <", ["README.md:1: unexpected '<' in prose"]),
+        # Inline tags must close in their paragraph (HarborRAG dev/v2.0.0 @ 74cec917,
+        # docs/users/detailed-guides/mcp-server/setup-and-integration.md:96).
+        (
+            '<details markdown="1"><summary>Moved</summary>\n\n### H\n\n</details>\n',
+            [
+                "README.md:1: unclosed '<details>' in paragraph",
+                "README.md:5: unexpected '</details>' in prose",
+            ],
+        ),
+        (
+            "<details><summary>A</summary>\nB\n</details>\n",
+            [
+                "README.md:1: unclosed '<details>' in paragraph",
+                "README.md:3: unexpected '</details>' in prose",
+            ],
+        ),
+        (
+            "x <span>a\n\nb</span> y\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:3: unexpected '</span>' in prose",
+            ],
+        ),
+        # A list item, a heading and a tag-only line each end the paragraph.
+        (
+            "- a <span>b\n- c</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:2: unexpected '</span>' in prose",
+            ],
+        ),
+        ("## A <span>b\nc\n", ["README.md:1: unclosed '<span>' in paragraph"]),
+        (
+            "x <span>a\n<b>\nc\n",
+            ["README.md:1: unclosed '<span>' in paragraph", "README.md:2: unclosed '<b>' block"],
+        ),
+        ("</div> text\n", ["README.md:1: unexpected '</div>' in prose"]),
+        # Only the void tags self_close_void_tags rewrites are exempt.
+        ("a <wbr> b\n", ["README.md:1: unclosed '<wbr>' in paragraph"]),
+        # A "<" left at the end of a paragraph (or the file) has nothing to read as a tag.
+        ("a <\n", ["README.md:1: unexpected '<' in prose"]),
+        ("a <\n\nb\n", ["README.md:1: unexpected '<' in prose"]),
+        ("- a <\n- b\n", ["README.md:1: unexpected '<' in prose"]),
+        ("# a <\n", ["README.md:1: unexpected '<' in prose"]),
+        ("a <= b <\n", ["README.md:1: unexpected '<' in prose"]),
+        # A closing void tag is stray: only the opening tag needs no closing one.
+        ("a </br> b\n", ["README.md:1: unexpected '</br>' in prose"]),
+        # A change of blockquote depth ends the paragraph.
+        (
+            "a <span>b\n> c</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:2: unexpected '</span>' in prose",
+            ],
+        ),
+        # An indented paragraph under a list item is in the list: "2." starts the next item.
+        (
+            "1. a\n\n   b <span>c\n2. d</span>\n",
+            [
+                "README.md:3: unclosed '<span>' in paragraph",
+                "README.md:4: unexpected '</span>' in prose",
+            ],
+        ),
+        # Lines split on "\n" only: a form feed or U+2028 does not shift line numbers.
+        ("a\u2028b {x}\n", ["README.md:1: stray '{' in prose"]),
+        # Found by comparing with the MDX compiler (@mdx-js/mdx 3.1.1, as the site locks).
+        # A tag-only line opens a block that must close in the same block.
+        ("<details>\n\nx\n", ["README.md:1: unclosed '<details>' block"]),
+        ("</b>\n", ["README.md:1: unexpected '</b>' in prose"]),
+        ("- <div>\n\n  x\n\n</div>\n", ["README.md:1: unclosed '<div>' block"]),
+        ("> <div>\n>\n> x\n\n</div>\n", ["README.md:1: unclosed '<div>' block"]),
+        ("<a>\n<b>\n</a>\n", ["README.md:2: unclosed '<b>' before '</a>'"]),
+        # A "<" that does not start a whole tag: MDX reads on and fails.
+        ("x <a\n", ["README.md:1: unexpected '<' in prose"]),
+        ("a <b c\n\nd\n", ["README.md:1: unexpected '<' in prose"]),
+        ("<!DOCTYPE html>\n", ["README.md:1: unexpected '<' in prose"]),
+        # Review #41 (round 3): NBSP and U+2028 are text, not whitespace, after "<".
+        ("a <\u00a0\n", ["README.md:1: unexpected '<' in prose"]),
+        ("a <\u00a0b\n", ["README.md:1: unexpected '<' in prose"]),
+        ("a <\r\n", ["README.md:1: unexpected '<' in prose"]),
+        # MDX trims a heading and a table cell, so "<" before trailing spaces ends them.
+        ("# a < \n", ["README.md:1: unexpected '<' in prose"]),
+        ("| a < | b |\n|---|---|\n", ["README.md:1: unexpected '<' in prose"]),
+        # A tag followed by NBSP is not alone on its line: it is inline.
+        (
+            "<div>\u00a0\n\nx\n\n</div>\n",
+            [
+                "README.md:1: unclosed '<div>' in paragraph",
+                "README.md:5: unexpected '</div>' in prose",
+            ],
+        ),
+        # Inline code right after "<" is not whitespace: MDX fails on it.
+        ("a <`x` b\n", ["README.md:1: unexpected '<' in prose"]),
+        ("a <<!-- c --> b\n", ["README.md:1: unexpected '<' in prose"]),
+        # A tag with inline code on its line is inline, so it must close in the paragraph.
+        (
+            "<details> `x`\n\ny\n\n</details>\n",
+            [
+                "README.md:1: unclosed '<details>' in paragraph",
+                "README.md:5: unexpected '</details>' in prose",
+            ],
+        ),
+        # Nested list markers on one line: "- * <span>" is a tag-only line in a list item.
+        (
+            "- * <span>\n</span> y\n",
+            ["README.md:1: unclosed '<span>' block", "README.md:2: unexpected '</span>' in prose"],
+        ),
+        # Each table cell is checked on its own.
+        (
+            "| <b>x | y</b> |\n|---|---|\n",
+            ["README.md:1: unclosed '<b>' in paragraph", "README.md:1: unexpected '</b>' in prose"],
+        ),
+        (
+            "<b>x | y</b>\n|---|---|\n",
+            ["README.md:1: unclosed '<b>' in paragraph", "README.md:1: unexpected '</b>' in prose"],
+        ),
+        ("| a <\n|---|\n", ["README.md:1: unexpected '<' in prose"]),
+        # A line of exactly one comment becomes "{/* x */}" alone: a block, ending the paragraph.
+        (
+            "x <span>a\n<!-- note -->\nb</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:3: unexpected '</span>' in prose",
+            ],
+        ),
+        # Only http(s) and mailto autolinks are rewritten; MDX rejects the others.
+        ("Mirror: <ftp://example.com/x>\n", ["README.md:1: unexpected '<' in prose"]),
+        ("Mail <a@b.c>\n", ["README.md:1: unexpected '<' in prose"]),
+        # An escaped backslash does not escape the "<" after it.
+        ("\\\\<5\n", ["README.md:1: unexpected '<' in prose"]),
+        # a closing tag must not hide tags left open inside it.
+        ("x <b><i>y</b>\n", ["README.md:1: unclosed '<i>' before '</b>'"]),
+        (
+            "x <b>a <i>b\nc <span>d</b>\n",
+            [
+                "README.md:1: unclosed '<i>' before '</b>'",
+                "README.md:2: unclosed '<span>' before '</b>'",
+            ],
+        ),
+        # an item numbered 1 (or a bullet) still interrupts a paragraph.
+        (
+            "x <span>a\n1. b</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:2: unexpected '</span>' in prose",
+            ],
+        ),
+        # inside a list, the next item ends the paragraph whatever its number.
+        (
+            "1. a <span>b\n2. c</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:2: unexpected '</span>' in prose",
+            ],
+        ),
+        # a lone ">" is a blank line inside a blockquote.
+        (
+            "> x <span>a\n>\n> b</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:3: unexpected '</span>' in prose",
+            ],
+        ),
+        # thematic breaks, setext underlines and table rows end a paragraph.
+        (
+            "x <span>a\n***\nb</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:3: unexpected '</span>' in prose",
+            ],
+        ),
+        (
+            "x <span>a\n===\nb</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:3: unexpected '</span>' in prose",
+            ],
+        ),
+        (
+            "| a <span>b |\n| --- |\n| c</span> |\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:3: unexpected '</span>' in prose",
+            ],
+        ),
+        # a tag-shaped link target does not hide a real unclosed tag.
+        ("[a](<User Guide.md>) <span>b\n\nc\n", ["README.md:1: unclosed '<span>' in paragraph"]),
     ],
 )
 def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
@@ -108,6 +297,70 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         # Inline code spanning two lines (HarborRAG docs/users/cli-reference/README.md).
         '`--json` returns `{"ok", "data": {"checks": [...],\n"diagnostics": {...}}, "error"}`.\n',
         "``a ` {b}``\n",
+        # "<" at the end of a line is followed by the line ending, which MDX reads as
+        # whitespace (HarborRAG dev/v2.0.0 @ 74cec917, connector-config.md:352).
+        "defaults < YAML settings < referenced environment <\ncode overrides.\n",
+        "- x <\n  y\n",
+        # Tags that close in their paragraph, or sit on a line of their own.
+        '<details markdown="1">\n<summary id="s">Moved</summary>\n\n### H\n\n</details>\n',
+        "<details><summary>A</summary>B</details>\n",
+        "x <span>a\nb</span> y\n",
+        "<div><span>\n\nx\n\n</span></div>\n",
+        "- <details>\n\n  x\n\n  </details>\n",
+        "> <div>\n>\n> x\n>\n> </div>\n",
+        '- <a name="c" id="c"></a>[C](c.md#c)\n',
+        "a <Foo /> b <br> c\n",
+        # "\r", "\f" or U+2028 inside inline code must not break the line bookkeeping.
+        "x `a\x0cb` <span>c</span>\n",
+        "x `a\rb` y\n`c\u2028d`\n",
+        # A backslash escape is plain text in MDX.
+        "a \\< b \\<5 c \\<\n",
+        # Block tags closing in the same block, and JSX namespaces.
+        "<div>\n- a\n</div>\n",
+        "<details>\n<summary>S</summary>\n\nx\n\n</details>\n",
+        "x <svg:rect /> y\n",
+        # A line with fewer ">" is a lazy continuation of the quoted paragraph.
+        "> a <span>b\nc</span>\n",
+        "> > a <span>b\n> c</span>\n",
+        "> a <\nc\n",
+        # Code or a comment after "<" at the end of a line is something after it.
+        "< `<x>`\n",
+        "a < <!-- c -->\n",
+        "a < `x`\n",
+        "a < \\\\\n",
+        "a < <https://x.y>\n",
+        # Review #41 (round 3): only a bare "<" before the line break ends a paragraph badly.
+        "a < \n",
+        "a <\t\n",
+        "a < ",
+        "a <  \n\nb\n",
+        "- a < \n- b\n",
+        "a < \n===\n",
+        # Indentation is list content only inside a list.
+        "  <div>\n\nx\n\n</div>\n",
+        " <details>\n\nx\n\n</details>\n",
+        "<div>\n\nx\n\n  </div>\n",
+        "  a <span>b\n2. c</span>\n",
+        "- a\n\n  <div>\n\n  x\n\n  </div>\n",
+        # A line of only NBSP or U+2028 is not blank: the paragraph goes on.
+        "x <span>a\n\u00a0\nb</span>\n",
+        "x <span>a\n\u2028\nb</span>\n",
+        # A comment on a tag-only line keeps it a block.
+        "<details> <!-- c -->\n\nx\n\n</details>\n",
+        "- - <b>x</b>\n",
+        "| a <b>x</b> | c |\n|---|---|\n",
+        # "<...>" link destinations and autolinks are not tags.
+        "See the [guide](<User Guide.md>) first.\n",
+        # an opening tag wrapped across lines is one tag.
+        'x <a\nhref="y">z</a>\n',
+        '> x <span\n> class="k">a</span>\n',
+        # a line of only inline code or a comment does not end a paragraph.
+        "x <span>a\n`code`\nb</span>\n",
+        "x <span>a\n<!-- a --> <!-- b -->\nb</span>\n",
+        # only items numbered 1 interrupt a paragraph; "2024." continues it.
+        "Released <span>in\n2024. It</span> ships.\n",
+        # Tables: tags closed within a row are fine.
+        "| <span>a</span> | b |\n| --- | --- |\n| c | <b>d</b> |\n",
     ],
 )
 def test_find_mdx_unsafe_accepts_safe_prose(text):
