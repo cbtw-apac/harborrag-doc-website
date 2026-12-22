@@ -51,7 +51,7 @@ refactors with a feature or fix.
 ## Package ownership
 
 [Architecture](../developers/architecture/README.md#package-map) lists what each of the
-eight packages owns and
+seven packages owns and
 [which imports between them are allowed](../developers/architecture/README.md#dependency-direction).
 After changing an import that crosses packages, run:
 
@@ -254,8 +254,7 @@ A TODO names its scope and a concrete next action:
 # TODO(parsers/pdf): Preserve table bounding boxes exposed by layout-aware backends.
 ```
 
-Avoid vague notes such as `TODO: improve this`. `make provider-matrix` lists the scoped TODOs
-across the packages.
+Avoid vague notes such as `TODO: improve this`.
 
 ## Commits and pull requests
 

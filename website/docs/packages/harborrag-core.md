@@ -10,7 +10,7 @@ source_path: packages/harborrag-core/README.md
 | | |
 | --- | --- |
 | Package | `harborrag-core` |
-| Version | `2.0.0a2` |
+| Version | `2.0.0` |
 | Description | Core contracts, domain, ports, execution, observability, and security for HarborRAG. |
 | PyPI | [harborrag-core](https://pypi.org/project/harborrag-core/) |
 
