@@ -33,6 +33,10 @@ jobs:
         run: |
           set -euo pipefail
           fail() { echo "$1" > "$RUNNER_TEMP/fail-reason"; echo "::error::$1"; exit 1; }
+          # A rejected value is untrusted: before it goes into ::error:: and onto the Teams card, drop
+          # control characters (a newline would start another workflow command) and [ ] < > (links on
+          # the card), and cap the length
+          show() { jq -rn --arg v "$1" '$v | gsub("[[:cntrl:]\\[\\]<>]"; "") | if length > 100 then .[0:100] + "…" else . end'; }
 
           if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
             # A dispatch must send every required field: no defaults. reason and run_url are optional.
@@ -59,20 +63,30 @@ jobs:
               | join(", ")' "$RUNNER_TEMP/inputs.json")
             [ -z "$MISSING" ] || fail "Invalid dispatch payload: missing $MISSING"
           fi
-          [ "$SOURCE_REPO" = cbtw-apac/HarborRAG ] || fail "Invalid dispatch payload: unexpected source_repo '$SOURCE_REPO'"
-          [[ "$CHANNEL" =~ ^(main|prerelease|stable)$ ]] || fail "Invalid channel '$CHANNEL'"
+          [ "$SOURCE_REPO" = cbtw-apac/HarborRAG ] || fail "Invalid dispatch payload: unexpected source_repo '$(show "$SOURCE_REPO")'"
+          [[ "$CHANNEL" =~ ^(main|prerelease|stable)$ ]] || fail "Invalid channel '$(show "$CHANNEL")'"
           # ref and product_version start with a letter or digit: ingest.py's argparse would take a
           # leading "-" (e.g. -rc1) as an option and fail with "expected one argument".
           # Ref names only; blocks ls-remote glob patterns (*, ?, [) that could match several refs
-          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || fail "Invalid ref '$REF'"
-          [ -z "$SHA" ] || [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid sha '$SHA'"
-          [[ "$PRODUCT_VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9.+-]*$ ]] || fail "Invalid product_version '$PRODUCT_VERSION'"
-          # Optional; the Teams card maps it to a trigger name
-          [[ "$REASON" =~ ^(release|push|workflow_dispatch)?$ ]] || fail "Invalid dispatch payload: unexpected reason '$REASON'"
-          # Optional; goes into the sync PR body, so only a link to a HarborRAG run is accepted
-          [ -z "$RUN_URL" ] || [[ "$RUN_URL" =~ ^https://github\.com/cbtw-apac/HarborRAG/actions/runs/[0-9]+$ ]] \
-            || fail "Invalid dispatch payload: unexpected run_url '$RUN_URL'"
-          [[ "$FORCE" =~ ^(true|false)$ ]] || fail "Invalid force '$FORCE'"
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || fail "Invalid ref '$(show "$REF")'"
+          [ -z "$SHA" ] || [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid sha '$(show "$SHA")'"
+          [[ "$PRODUCT_VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9.+-]*$ ]] || fail "Invalid product_version '$(show "$PRODUCT_VERSION")'"
+          # reason and run_url are optional labels (01 §5.2): an unexpected value is dropped with a
+          # warning and the sync goes on. The raw value is not echoed: it is unchecked and could
+          # carry a newline into a workflow command. inputs.json keeps it for the failure card.
+          # The Teams card maps reason to a trigger name; unknown or empty falls back to "HarborRAG dispatch"
+          if ! [[ "$REASON" =~ ^(release|push|workflow_dispatch)?$ ]]; then
+            echo "::warning::Ignoring unexpected dispatch reason"; REASON=""
+          fi
+          # Goes into the sync PR body, so only a link to a HarborRAG run is kept
+          if [ -n "$RUN_URL" ] && ! [[ "$RUN_URL" =~ ^https://github\.com/cbtw-apac/HarborRAG/actions/runs/[0-9]+$ ]]; then
+            echo "::warning::Ignoring unexpected run_url"; RUN_URL=""
+          fi
+          [[ "$FORCE" =~ ^(true|false)$ ]] || fail "Invalid force '$(show "$FORCE")'"
+          # The regexes above allow names git rejects (2..0, 2.0., 2.0.lock, a//b); check the real
+          # rule here, or the run would only fail at the PR step with no reason recorded
+          git check-ref-format --branch "sync/$CHANNEL-$PR_KEY" >/dev/null \
+            || fail "Invalid branch name 'sync/$CHANNEL-$PR_KEY' (from ref or product_version)"
 
           # Every value matched a pattern above (no newline), so it is safe as a step output
           {
@@ -359,6 +373,8 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
           TARGETS: ${{ steps.discover.outputs.targets }}
           FAILED: ${{ steps.reconcile.outputs.failed }}
+          # failed is written only at the end of Reconcile: a crash partway leaves it empty
+          RECONCILE: ${{ steps.reconcile.outcome }}
         run: |
           set -euo pipefail
           if [ -z "${WEBHOOK:-}" ]; then
@@ -400,9 +416,12 @@ jobs:
             --arg event "$GITHUB_EVENT_NAME" \
             --arg targets "${TARGETS:-[]}" \
             --arg failed "${FAILED:-}" \
+            --arg reconcile "${RECONCILE:-}" \
             --arg time "$(TZ=Asia/Ho_Chi_Minh date '+%Y-%m-%d %H:%M (GMT+7)')" \
             '
             def dash: if . == "" or . == null then "—" else . end;
+            # Values as sent are untrusted: same cleanup as show() in "Read and check inputs"
+            def clean: if type == "string" then gsub("[[:cntrl:]\\[\\]<>]"; "") | if length > 100 then .[0:100] + "…" else . end else . end;
             {
               type: "message",
               attachments: [{
@@ -435,14 +454,19 @@ jobs:
                       facts: (
                         (if $event == "schedule" then [
                           { title: "Checked",         value: ($targets | fromjson? // [] | map(.key) | join(", ") | dash) },
-                          { title: "Failed",          value: ($failed | dash) }
+                          # Empty failed means "none" only if Reconcile finished; "—" when it did not run
+                          { title: "Failed",          value: (
+                              if $failed != "" then $failed
+                              elif $reconcile == "failure" then "Unknown: Reconcile did not finish, see its log"
+                              elif $reconcile == "success" then "None"
+                              else "—" end) }
                         ] else [
                           # As sent (or typed), checked or not; the resolved sha wins once known
-                          { title: "Source repo",     value: ($in.source_repo | dash) },
-                          { title: "Channel",         value: ($in.channel | dash) },
-                          { title: "Source ref",      value: ($in.ref | dash) },
-                          { title: "Source commit",   value: ((if $sha != "" then $sha else $in.sha // "" end)[0:7] | dash) },
-                          { title: "Product version", value: ($in.product_version | dash) }
+                          { title: "Source repo",     value: ($in.source_repo | clean | dash) },
+                          { title: "Channel",         value: ($in.channel | clean | dash) },
+                          { title: "Source ref",      value: ($in.ref | clean | dash) },
+                          { title: "Source commit",   value: ((if $sha != "" then $sha else $in.sha // "" end | clean)[0:7] | dash) },
+                          { title: "Product version", value: ($in.product_version | clean | dash) }
                         ] end)
                         + [
                           { title: "Trigger",     value: $trigger },
