@@ -180,6 +180,8 @@ def test_mdx_sanitize_skips_fenced_blocks():
         ("a `b\n---\nc <span>`\n", ["README.md:3: unclosed '<span>' in paragraph"]),
         ("a `b\n<div>\nc`\n", ["README.md:2: unclosed '<div>' block"]),
         ("`a\n<b y\nc`\n", ["README.md:2: unexpected '<' in prose"]),
+        ("`a\n<5 b`\n", ["README.md:2: unexpected '<' in prose"]),
+        ("x `a\n<-> y` z\n", ["README.md:2: unexpected '<' in prose"]),
         (
             '`a\n<p a="1"> <x y\n`\n',
             ["README.md:2: unclosed '<p>' in paragraph", "README.md:2: unexpected '<' in prose"],
@@ -193,6 +195,26 @@ def test_mdx_sanitize_skips_fenced_blocks():
             ],
         ),
         # A tag must open and close inside the same emphasis (or outside any).
+        # A Docusaurus admonition fence (":::note", ":::") ends the paragraph before it.
+        ("a <\n:::note\n", ["README.md:1: unexpected '<' in prose"]),
+        (
+            "a <span>\n:::tip\nb</span>\n:::\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:3: unexpected '</span>' in prose",
+            ],
+        ),
+        # A line leaving a blockquote with "2." starts a list, not a lazy continuation.
+        (
+            "> a <span>b\n2. c</span>\n",
+            [
+                "README.md:1: unclosed '<span>' in paragraph",
+                "README.md:2: unexpected '</span>' in prose",
+            ],
+        ),
+        ("> a `b\n3) c <i>`\n", ["README.md:2: unclosed '<i>' in paragraph"]),
+        # Indented to the item's content ("- a" -> 2 columns), a line is in the list item.
+        ("<div>\n- a\n  </div>\n", ["README.md:1: unclosed '<div>' block"]),
         ("*a <b>x*</b>\n", ["README.md:1: '<b>' crosses emphasis ('*' or '_')"]),
         ("<b>*x</b>*\n", ["README.md:1: '<b>' crosses emphasis ('*' or '_')"]),
         ("**a <b>x**</b>\n", ["README.md:1: '<b>' crosses emphasis ('*' or '_')"]),
@@ -390,6 +412,8 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         "x ``a` <span>b`` c\n",
         " `a\n2. x <span>`\n",
         "x `a\n<b>x</b> y` z\n",
+        "`a\n< b`\n",
+        "`a\n<!-- c --> b`\n",
         " `a\n<https://x.y> <`\n",
         # Not emphasis: spaced "*", intraword "_", escaped "*"; tags inside or outside it.
         "2 * 3 <b>x * 4</b>\n",
@@ -399,6 +423,14 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         "*a <b>x</b>* **a <b>x</b> y** <b>*a*</b> *<b>a</b>*\n",
         "foo*bar* <b>z</b> **a* <b>x</b> *(a)* <b>y</b>\n",
         "*a `*` <b>x</b>*\n",
+        # Inside an admonition; a lone ":::" with no open admonition is plain text.
+        ":::note\n\na <b>x</b>\n\n:::\n",
+        "<\n:::\n",
+        # Indented less than the item's content, a line is not in the list item.
+        "<div>\n- a\n </div>\n",
+        "<div>\n- a\n\n </div>\n",
+        "<div>\n1. a\n  </div>\n",
+        "::::tip\n:::note\nx\n:::\na <\nb\n::::\n",
         # A line of only NBSP or U+2028 is not blank: the paragraph goes on.
         "x <span>a\n\u00a0\nb</span>\n",
         "x <span>a\n\u2028\nb</span>\n",

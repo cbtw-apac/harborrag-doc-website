@@ -60,8 +60,9 @@ Everything else in the checkout is treated as internal and never reaches the sit
      on its own line instead), a tag left open inside another (`<b><i>x</b>`), or a stray
      closing tag (`</br>`);
    - a tag on a line of its own (`<details>`) not closed in the same block (the document, the
-     same list item or blockquote). Indentation puts a line in a list item only after a list
-     item: `  <div>` with no list around is in the document;
+     same list item or blockquote). A line is in a list item only when indented to the item's
+     content (`- a` -> 2 columns, `1. a` -> 3): `  <div>` with no list around, or ` <div>`
+     after `- a`, is in the document;
    - an attribute value that is not quoted or `{…}`: `<p align=center>`, `<img width=300 …>`
      (JSX needs `align="center"`);
    - a tag that opens and closes on different sides of emphasis: `*a <b>x*</b>`,
@@ -70,10 +71,12 @@ Everything else in the checkout is treated as internal and never reaches the sit
 
    A paragraph ends at a blank line (spaces and tabs only, also a lone `>`), a tag-only line,
    a line holding exactly one comment, a bullet or an item numbered `1` (any number inside a
-   list), a deeper blockquote, a heading, a `---`/`***`/`===` line or a table row (each cell
-   is checked on its own). Fenced blocks, inline code, backslash escapes, closed comments and `](<…>)` link
-   targets are not scanned for tags. Inline code may cross lines, but not the end of its
-   paragraph: an unclosed backtick in one list item does not hide a tag in the next.
+   list or on a line leaving a blockquote), a deeper blockquote, a heading, a
+   `---`/`***`/`===` line, a Docusaurus admonition fence (`:::note`, and the `:::` closing
+   it) or a table row (each cell is checked on its own). Fenced blocks, inline code,
+   backslash escapes, closed comments and `](<…>)` link targets are not scanned for tags.
+   Inline code may cross lines, but not the end of its paragraph: an unclosed backtick in one
+   list item does not hide a tag in the next.
 7. **links** (`links.py`, `anchors.py`): rewrite relative links to site links; files that are not
    published point to GitHub (`blob`/`tree`) or `raw.githubusercontent.com` for images. A link to a
    missing file fails with `path:line: broken link <target>`.
