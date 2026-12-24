@@ -231,6 +231,12 @@ def test_mdx_sanitize_skips_fenced_blocks():
         ("<b>[a</b>](x)\n", ["README.md:1: '<b>' crosses a link ('[...](...)')"]),
         ("[a](a<b>)</b>\n", ["README.md:1: unexpected '</b>' in prose"]),
         ("<b>[a](</b>)\n", ["README.md:1: unclosed '<b>' in paragraph"]),
+        # A link may not contain a link: the outer brackets are text, <e f> a tag.
+        ("[a [b](c) d](<e f>)\n", ["README.md:1: unclosed '<e>' in paragraph"]),
+        # A block tag must close in the admonition it opened in (or outside all).
+        ("<div>\n\n:::note\n</div>\n:::\n", ["README.md:1: unclosed '<div>' block"]),
+        (":::note\n<div>\n:::\n</div>\n", ["README.md:2: unclosed '<div>' block"]),
+        (":::note\n<div>\n:::\n:::tip\n</div>\n:::\n", ["README.md:2: unclosed '<div>' block"]),
         ("https://x/a\\<b> c\n", ["README.md:1: unclosed '<b>' in paragraph"]),
         ("*a <b>x*</b>\n", ["README.md:1: '<b>' crosses emphasis ('*' or '_')"]),
         ("<b>*x</b>*\n", ["README.md:1: '<b>' crosses emphasis ('*' or '_')"]),
@@ -453,6 +459,14 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         "https://x/a\\* <b>b*</b>\n",
         "[x https://x/a\\* <b>b*</b>\n",
         "see https://x/a_b_c and <b>x_y</b>\n",
+        # Links and images nest: every target is masked, at any depth.
+        "[![x](<a b.png>)](y)\n",
+        "[![Diagram](<images/My Diagram.png>)](<images/My Diagram.png>)\n",
+        "[a [b [c]]](<x y.md>)\n",
+        "[a [b](<c d>) e](f)\n",
+        # A block tag closed in the same admonition, or around a whole one.
+        ":::note\n<div>\n\nx\n\n</div>\n:::\n",
+        "<div>\n:::note\nx\n:::\n</div>\n",
         # Inside an admonition; a lone ":::" with no open admonition is plain text.
         ":::note\n\na <b>x</b>\n\n:::\n",
         "<\n:::\n",

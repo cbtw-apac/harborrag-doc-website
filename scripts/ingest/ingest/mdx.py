@@ -294,24 +294,29 @@ class _Lists:
         return False
 
 
-def _directive_fences(lines: list[str]) -> set[int]:
-    """The indexes of lines that open or close an admonition (``DIRECTIVE_OPEN_RE``).
+def _directive_fences(lines: list[str]) -> tuple[set[int], list[int]]:
+    """Admonitions (``DIRECTIVE_OPEN_RE``): the indexes of the lines that open or close one,
+    and per line the opening line of the innermost one holding it (``-1`` for none).
 
-    ``:::`` closes only an open admonition; on its own it is plain text.
+    ``:::`` closes only an open admonition; on its own it is plain text. A fence line itself
+    is outside the admonition it opens or closes.
     """
     fences: set[int] = set()
-    open_fences: list[int] = []  # colons of each open admonition
+    containers: list[int] = []
+    open_fences: list[tuple[int, int]] = []  # (colons, opening line) of each open one
     for index, line in enumerate(lines):
         content = QUOTE_PREFIX_RE.sub("", line, count=1).strip(MD_WHITESPACE)
+        containers.append(open_fences[-1][1] if open_fences else -1)
         if opener := DIRECTIVE_OPEN_RE.match(content):
-            open_fences.append(len(opener[1]))
+            open_fences.append((len(opener[1]), index))
             fences.add(index)
         elif (closer := DIRECTIVE_CLOSE_RE.match(content)) and open_fences:
-            if len(closer[1]) >= open_fences[-1]:
+            if len(closer[1]) >= open_fences[-1][0]:
                 open_fences.pop()
                 fences.add(index)
+                containers[-1] = open_fences[-1][1] if open_fences else -1
 
-    return fences
+    return fences, containers
 
 
 def _open_lists(lines: list[str]) -> list[bool]:
@@ -347,7 +352,7 @@ def _mask_code_spans(text: str) -> str:
     line_starts = [0]
     for line in lines:
         line_starts.append(line_starts[-1] + len(line))
-    fence_starts = {line_starts[index] for index in _directive_fences(lines)}
+    fence_starts = {line_starts[index] for index in _directive_fences(lines)[0]}
     no_closer: set[int] = set()  # run lengths with no closing run left in the text
     parts = []
     done = 0
@@ -517,15 +522,15 @@ def _unclosed_tags(
     """
     failures: list[tuple[int, str]] = []
     table_rows = _table_lines(source_lines)
-    directive_fences = _directive_fences(source_lines)
+    directive_fences, admonitions = _directive_fences(source_lines)
     # (line_number, text to scan, the same with backslash escapes kept: ``_check_paragraph``)
     paragraph: list[tuple[int, str, str]] = []
     in_list = False
     lists = _Lists()
     depth = 0  # blockquote depth of the current paragraph
     # Tags on tag-only lines (``<details>``): (name, line_number, block). MDX lets them span
-    # paragraphs, but they must close in the same block: same blockquote depth, and inside
-    # or outside a list item alike.
+    # paragraphs, but they must close in the same block: same blockquote depth, inside or
+    # outside a list item alike, and in the same admonition (``:::note``) or outside all.
     flow_tags: list[tuple[str, int, object]] = []
 
     def _end_paragraph() -> None:
@@ -548,7 +553,8 @@ def _unclosed_tags(
             continue
         if _is_tag_only(prose):
             _end_paragraph()
-            block = (quote.count(">"), lists.line(source, new_block=True))
+            # The block a tag-only line is in: blockquote depth, list item, admonition.
+            block = (quote.count(">"), lists.line(source, new_block=True), admonitions[index])
             _check_flow_tags(line_number, scan, block, flow_tags, failures)
             continue
         # A table cell, a heading, a thematic break and a setext underline are blocks of
@@ -674,18 +680,10 @@ def _check_flow_tags(
 
 #: A run of ``*`` or ``_``: may open or close emphasis (``*a*``) or strong (``**a**``).
 DELIMITER_RUN_RE = re.compile(r"\*+|_+")
-#: An inline link or image: ``[text](dest "title")``, ``![alt](<dest>)``. The text may hold
-#: one level of brackets, the destination one level of parentheses; a destination starting
-#: with ``<`` must be ``<...>``. What is in ``target`` (the parentheses) is never a tag:
-#: ``[a](a<b>)`` links to ``a<b>``.
-INLINE_LINK_RE = re.compile(
-    r"!?\[(?P<text>(?:[^\[\]\\]|\\.|\[(?:[^\[\]\\]|\\.)*+\])*+)\]"
-    r"(?P<target>\([ \t\n]*+(?:<[^<>\n]*+>|(?!<)(?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*+\))*+)"
-    r"(?:[ \t\n]++(?:\"[^\"]*+\"|'[^']*+'|\([^()]*+\)))?[ \t\n]*+\))"
-)
 #: A GFM autolink literal (``https://x/a*b``, ``www.x.com``), up to whitespace, ``<`` or
-#: ``](``: its ``*`` and ``_`` are part of the URL. Trailing ``?!.,:*_~``, an unbalanced ``)`` or ``&x;`` are not
-#: (``_autolink_literal_spans``), so ``https://x/*`` still ends with a delimiter.
+#: ``](``: its ``*`` and ``_`` are part of the URL. Trailing ``?!.,:*_~``, an unbalanced
+#: ``)`` or ``&x;`` are not (``_autolink_literal_spans``), so ``https://x/*`` still ends
+#: with a delimiter.
 AUTOLINK_LITERAL_RE = re.compile(r"(?<![A-Za-z0-9\[])(?:https?://|www\.)(?:(?!\]\()[^\s<])+")
 AUTOLINK_TRAILING_ENTITY_RE = re.compile(r"&[A-Za-z0-9]+;$")
 
@@ -723,6 +721,98 @@ def _char_kind(char: str) -> str:
     return "other"
 
 
+@dataclass
+class _Link:
+    """An inline link or image: ``[text](target)`` / ``![alt](target)`` (``_find_links``)."""
+
+    start: int  # the "[" (or "!" of an image)
+    text_start: int
+    text_end: int  # the "]"
+    target_start: int  # the "("
+    end: int  # after the ")"
+    image: bool
+
+
+def _parse_target(text: str, start: int) -> int | None:
+    """End of the ``(dest "title")`` at ``text[start] == "("``, or ``None`` if there is none.
+
+    A destination is ``<...>`` (no ``<``, ``>`` or newline inside) or raw: no whitespace,
+    parentheses balanced (at most 32 deep, as in CommonMark implementations). A title is
+    ``"..."``, ``'...'`` or ``(...)``, after whitespace.
+    """
+    size = len(text)
+    position = start + 1
+    while position < size and text[position] in " \t\n":
+        position += 1
+    if position < size and text[position] == "<":
+        close = position + 1
+        while close < size and text[close] not in "<>\n":
+            close += 1
+        if close >= size or text[close] != ">":
+            return None
+        position = close + 1
+    else:
+        depth = 0
+        while position < size and text[position] not in " \t\n":
+            if text[position] == "(":
+                depth += 1
+                if depth > 32:
+                    return None
+            elif text[position] == ")":
+                if not depth:
+                    break
+                depth -= 1
+            position += 1
+        if depth:
+            return None
+    spaced = position
+    while position < size and text[position] in " \t\n":
+        position += 1
+    if position > spaced and position < size and text[position] in "\"'(":
+        closer = ")" if text[position] == "(" else text[position]
+        close = text.find(closer, position + 1)
+        if close == -1:
+            return None
+        position = close + 1
+        while position < size and text[position] in " \t\n":
+            position += 1
+    if position < size and text[position] == ")":
+        return position + 1
+    return None
+
+
+def _find_links(text: str, in_tag) -> list[_Link]:
+    """The inline links and images of ``text``, sorted by start, as CommonMark finds them.
+
+    Brackets nest to any depth (``[a [b [c]]](x)``, ``[![img](a.png)](b)``); a link may not
+    contain a link, so ``[a [b](c) d](e)`` has one link, ``[b](c)``, and the outer brackets
+    are text. ``[`` and ``]`` inside a tag (``in_tag``) are not brackets.
+    """
+    openers: list[list] = []  # [start, text_start, image, active]
+    links: list[_Link] = []
+    position = 0
+    while position < len(text):
+        char = text[position]
+        if char == "[" and not in_tag(position):
+            image = position > 0 and text[position - 1] == "!"
+            openers.append([position - image, position + 1, image, True])
+        elif char == "]" and openers and not in_tag(position):
+            start, text_start, image, active = openers.pop()
+            end = None
+            if active and text[position + 1 : position + 2] == "(":
+                end = _parse_target(text, position + 1)
+            if end is not None:
+                links.append(_Link(start, text_start, position, position + 1, end, image))
+                if not image:  # links may not contain links: earlier "[" are text now
+                    for opener in openers:
+                        if not opener[2]:
+                            opener[3] = False
+                position = end
+                continue
+        position += 1
+    return sorted(links, key=lambda link: link.start)
+
+
 def _autolink_literal_spans(text: str, brackets: str) -> list[tuple[int, int]]:
     """``(start, end)`` of each GFM autolink literal in ``text``, trailing punctuation off.
 
@@ -756,7 +846,7 @@ def _autolink_literal_spans(text: str, brackets: str) -> list[tuple[int, int]]:
 def _emphasis_spans(
     text: str,
     skip: list[tuple[int, int]],
-    links: list[re.Match[str]],
+    links: list[_Link],
     literals: list[tuple[int, int]],
 ) -> list[tuple[int, int]]:
     """``(start, end)`` of each emphasis or strong span in ``text``, delimiters included.
@@ -767,10 +857,19 @@ def _emphasis_spans(
     are not scanned (``[g](https://x/*)``, ``https://x/*a``). ``2 * 3 * 4`` and
     ``snake_case`` have none.
     """
+    link_starts = [link.start for link in links]
+
+    def _inside(start: int, end: int) -> list[tuple[int, int]]:
+        """The spans of the links and images within ``text[start:end]`` (nested ones too)."""
+        first = bisect_right(link_starts, start - 1)
+        last = bisect_right(link_starts, end - 1)
+        return [(link.start, link.end) for link in links[first:last]]
+
     spans = []
     for link in links:
-        spans += _delimiter_spans(text, skip, link.start("text"), link.end("text"))
-    outer_skip = sorted(skip + [link.span() for link in links] + literals)
+        nested = _inside(link.text_start, link.text_end)
+        spans += _delimiter_spans(text, sorted(skip + nested), link.text_start, link.text_end)
+    outer_skip = sorted(skip + [(link.start, link.end) for link in links] + literals)
     return spans + _delimiter_spans(text, outer_skip, 0, len(text))
 
 
@@ -907,10 +1006,14 @@ def _check_paragraph(
         inside = bisect_right(tag_starts_sorted, position) - 1
         return inside >= 0 and position < tag_spans[inside][1]
 
-    links = [link for link in INLINE_LINK_RE.finditer(text) if not _in_tag(link.start())]
+    # A "[" or "]" inside a bare URL is part of it (``https://x/*[[``), not a bracket.
+    in_url = set()
+    for start, end in _autolink_literal_spans(raw, text):
+        in_url.update(range(start, end))
+    links = _find_links(text, lambda position: position in in_url or _in_tag(position))
     chars, raw_chars = list(text), list(raw)
     for link in links:
-        target_start, target_end = link.span("target")
+        target_start, target_end = link.target_start, link.end
         chars[target_start:target_end] = _fill(text[target_start:target_end], TEXT_MASK)
         raw_chars[target_start:target_end] = chars[target_start:target_end]
     # An autolink literal takes in a backslash at its end (``https://x/a\*``), so the
@@ -935,7 +1038,7 @@ def _check_paragraph(
     emphasis = _innermost_spans(
         positions, _emphasis_spans(text, [tag.span() for tag in tags], links, literals)
     )
-    link_text = _innermost_spans(positions, [link.span("text") for link in links])
+    link_text = _innermost_spans(positions, [(link.text_start, link.text_end) for link in links])
 
     open_tags: list[tuple[str, int, object]] = []  # (name, line_number, position)
     for tag in tags:
