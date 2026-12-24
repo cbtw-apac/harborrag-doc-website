@@ -65,9 +65,11 @@ Everything else in the checkout is treated as internal and never reaches the sit
      after `- a`, is in the document;
    - an attribute value that is not quoted or `{…}`: `<p align=center>`, `<img width=300 …>`
      (JSX needs `align="center"`);
-   - a tag that opens and closes on different sides of emphasis: `*a <b>x*</b>`,
-     `<b>*x</b>*`. Emphasis is found as MDX finds it, so `2 * 3`, `snake_case` and `\*` are
-     not emphasis.
+   - a tag that opens and closes on different sides of emphasis (`*a <b>x*</b>`,
+     `<b>*x</b>*`) or of a link's text (`[<b>a](x)</b>`). Emphasis is found as MDX finds it:
+     `2 * 3`, `snake_case`, `\*`, a `*` in a link target (`[g](https://x/*)`) or inside a bare
+     URL (`https://x/a*b`) are not emphasis. A link's target is never a tag
+     (`[a](a<b>)` links to `a<b>`).
 
    A paragraph ends at a blank line (spaces and tabs only, also a lone `>`), a tag-only line,
    a line holding exactly one comment, a bullet or an item numbered `1` (any number inside a
@@ -198,6 +200,7 @@ purpose, update `EXPECTED_PAGES` / `EXPECTED_SIDEBARS_TS` there and review the d
 | `unclosed '<tag>' in paragraph` / `unclosed '<tag>' block` / `unclosed '<tag>' before '</other>'` / `unexpected '</tag>' in prose` | Upstream: put the opening tag on a line of its own (e.g. `<details>` above `<summary>`), or close it in the same paragraph. |
 | `unquoted attribute value in '<tag>'` / `invalid attribute in '<tag>'` | Upstream: quote the value, `<p align="center">` instead of `<p align=center>`. |
 | `'<tag>' crosses emphasis ('*' or '_')` | Upstream: open and close the tag on the same side of the `*`/`_`: `*a <b>x</b>*` or `<b>*a x*</b>`, not `*a <b>x*</b>`. |
+| `'<tag>' crosses a link ('[...](...)')` | Upstream: keep the tag inside the link text or around the whole link: `[<b>a</b>](x)` or `<b>[a](x)</b>`, not `[<b>a](x)</b>`. |
 | `path:line: broken link <target>` | Fix the link upstream, or publish the target file. |
 | `path:line: broken anchor <target>` | The target page exists but has no such heading. Fix the `#anchor` upstream to match the heading, e.g. `## Policy and audit status` is `#policy-and-audit-status`. |
 | `Could not determine product version from source` | The source has no `pyproject.toml` with `[project].version`; pass `--product-version` explicitly. |

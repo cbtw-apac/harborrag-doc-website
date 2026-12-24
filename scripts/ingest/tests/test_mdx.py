@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 
 import pytest
@@ -215,6 +216,20 @@ def test_mdx_sanitize_skips_fenced_blocks():
         ("> a `b\n3) c <i>`\n", ["README.md:2: unclosed '<i>' in paragraph"]),
         # Indented to the item's content ("- a" -> 2 columns), a line is in the list item.
         ("<div>\n- a\n  </div>\n", ["README.md:1: unclosed '<div>' block"]),
+        # A line of exactly one comment ends a code span's paragraph: the tag after it counts.
+        ("a `b\n<!-- note -->\n<b>c `\n", ["README.md:3: unclosed '<b>' in paragraph"]),
+        # A bare URL is plain text to emphasis: its "*" still pairs (MDX fails on this).
+        (
+            "<kbd>https://x/*</kbd> matches foo*\n",
+            ["README.md:1: '<kbd>' crosses emphasis ('*' or '_')"],
+        ),
+        ("<kbd>[a](x)*</kbd> b*\n", ["README.md:1: '<kbd>' crosses emphasis ('*' or '_')"]),
+        # A tag must open and close on the same side of a link; a link's target is no tag.
+        ("[<b>a](x)</b>\n", ["README.md:1: '<b>' crosses a link ('[...](...)')"]),
+        ("<b>[a</b>](x)\n", ["README.md:1: '<b>' crosses a link ('[...](...)')"]),
+        ("[a](a<b>)</b>\n", ["README.md:1: unexpected '</b>' in prose"]),
+        ("<b>[a](</b>)\n", ["README.md:1: unclosed '<b>' in paragraph"]),
+        ("https://x/a\\<b> c\n", ["README.md:1: unclosed '<b>' in paragraph"]),
         ("*a <b>x*</b>\n", ["README.md:1: '<b>' crosses emphasis ('*' or '_')"]),
         ("<b>*x</b>*\n", ["README.md:1: '<b>' crosses emphasis ('*' or '_')"]),
         ("**a <b>x**</b>\n", ["README.md:1: '<b>' crosses emphasis ('*' or '_')"]),
@@ -423,6 +438,19 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         "*a <b>x</b>* **a <b>x</b> y** <b>*a*</b> *<b>a</b>*\n",
         "foo*bar* <b>z</b> **a* <b>x</b> *(a)* <b>y</b>\n",
         "*a `*` <b>x</b>*\n",
+        # A link destination is not scanned for emphasis, and its text is on its own.
+        "<kbd>[glob](https://x/*)</kbd> matches foo*\n",
+        '<kbd>[a](x(*))</kbd> b* <kbd>[a](<x*>)</kbd> c* <kbd>[a](x "t*")</kbd> d*\n',
+        "<kbd>![i](a*.png)</kbd> b* <kbd>[*a](x)</kbd> c* <kbd>[[a]](x*)</kbd> d*\n",
+        "*a <kbd>[b](x)</kbd> c*\n",
+        # Only real links have a target; an autolink literal's inner "*" and "_" are its own,
+        # and it takes in a backslash at its end. None after an unclosed "[".
+        "<b>[a](x)</b>\n",
+        "](<b></b> <b>](</b>\n",
+        "https://x/a*b <b>c*</b>\n",
+        "https://x/a\\* <b>b*</b>\n",
+        "[x https://x/a\\* <b>b*</b>\n",
+        "see https://x/a_b_c and <b>x_y</b>\n",
         # Inside an admonition; a lone ":::" with no open admonition is plain text.
         ":::note\n\na <b>x</b>\n\n:::\n",
         "<\n:::\n",
@@ -454,3 +482,37 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
 )
 def test_find_mdx_unsafe_accepts_safe_prose(text):
     assert find_mdx_unsafe(Path("README.md"), text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A long placeholder in angle brackets: many words, no valid attributes.
+        (
+            "<placeholder for the authentication token value, see below>\n",
+            [
+                "README.md:1: invalid attribute in '<placeholder>'",
+                "README.md:1: unclosed '<placeholder>' block",
+            ],
+        ),
+        (
+            "<p " + "a" * 5000 + "!>\n",
+            ["README.md:1: invalid attribute in '<p>'", "README.md:1: unclosed '<p>' block"],
+        ),
+        (
+            "<a " + "b=" * 2000 + ">\n",
+            [
+                "README.md:1: unquoted attribute value in '<a>'",
+                "README.md:1: unclosed '<a>' block",
+            ],
+        ),
+        # Many unclosed comment openings on one line.
+        ("<!--" * 10000 + "\n", ["README.md:1: unclosed HTML comment"]),
+    ],
+    ids=["placeholder", "long-attribute-name", "repeated-equals", "unclosed-comments"],
+)
+def test_find_mdx_unsafe_is_fast_on_long_lines(text, expected):
+    """Long, broken lines fail quickly with path:line instead of stalling ingest."""
+    start = time.perf_counter()
+    assert find_mdx_unsafe(Path("README.md"), text) == expected
+    assert time.perf_counter() - start < 1.0

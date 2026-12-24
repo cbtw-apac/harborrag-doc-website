@@ -18,7 +18,6 @@ VOID_TAG_RE = re.compile(
 )
 #: ``<!-- text -->`` on one line; MDX only accepts ``{/* text */}``.
 HTML_COMMENT_RE = re.compile(r"<!--(?P<text>.*?)-->")
-HTML_COMMENT_OPEN_RE = re.compile(r"<!--(?!.*-->)")
 #: A line that is exactly one comment: ``html_comments_to_mdx`` makes it ``{/* x */}`` on a
 #: line of its own, which MDX reads as a block, so it ends the paragraph (two do not).
 ONE_COMMENT_LINE_RE = re.compile(r"^<!--(?:(?!-->).)*-->$")
@@ -45,11 +44,12 @@ TAG_RE = re.compile(
     r"<(?P<close>/)?(?P<name>[A-Za-z][\w.:-]*)"
     r"(?P<attrs>\s(?:\"[^\"]*\"|'[^']*'|[^<>\"'/]|/(?!>))*)?(?P<self>/)?>"
 )
-#: Attributes JSX accepts: names, each with no value or a ``"..."``, ``'...'`` or ``{...}``
-#: one. ``<p align=center>`` (common in GitHub READMEs) fails in MDX.
-JSX_ATTRS_RE = re.compile(
-    r"(?:\s*[A-Za-z_:$][\w:.$-]*(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|\{[^{}]*\}))?)*\s*"
-)
+#: A JSX attribute name, and the ``="..."`` / ``='...'`` / ``={...}`` value it may have.
+#: Read one at a time by ``_valid_attributes``: a single pattern for the whole list can split
+#: a long word into "names" in exponentially many ways (``<placeholder for the ...>``).
+ATTR_NAME_RE = re.compile(r"[A-Za-z_:$][\w:.$-]*+")
+ATTR_VALUE_RE = re.compile(r"[ \t\r\n]*+=[ \t\r\n]*+(?:\"[^\"]*+\"|'[^']*+'|\{[^{}]*+\})")
+SPACE_RE = re.compile(r"\s*+")
 UNQUOTED_VALUE_RE = re.compile(r"=\s*[^\s\"'{]")
 #: ``<`` that starts a tag, a closing tag or ``<!...>``; MDX fails unless a whole tag follows.
 TAG_START_RE = re.compile(r"<(?=[A-Za-z/!])")
@@ -89,9 +89,6 @@ DIRECTIVE_CLOSE_RE = re.compile(r"^(:{3,})[ \t]*$")
 TABLE_DELIMITER_RE = re.compile(
     r"^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$|^\|[ \t]*:?-+:?[ \t]*\|[ \t]*$"
 )
-#: ``<...>`` link destinations (``[a](<User Guide.md>)``): not a tag, though
-#: ``<User Guide.md>`` looks like one.
-LINK_DESTINATION_RE = re.compile(r"(?<=\]\()<[^<>\n]*>")
 
 
 def rewrite_autolinks(text: str) -> str:
@@ -232,7 +229,7 @@ def _starts_block(line: str, opener_line: str, in_list: bool) -> bool:
     """Whether ``line`` cannot be part of the paragraph ``opener_line`` is in.
 
     A code span ends with its paragraph: at a blank line, a heading, a thematic break, an
-    admonition fence (``:::note``), a tag-only line, a line starting with a "<" MDX cannot
+    admonition fence (``:::note``), a line of exactly one comment, a tag-only line, a line starting with a "<" MDX cannot
     read (``<b y``, ``<5``), a new list item (a bullet or ``1.``; with ``in_list`` or on a line
     leaving a blockquote, any number) or a deeper blockquote, and a span opened in a
     heading ends with its line. A line with fewer ``>`` is a lazy continuation, and so
@@ -255,6 +252,7 @@ def _starts_block(line: str, opener_line: str, in_list: bool) -> bool:
         or bool(ATX_HEADING_RE.match(opener.lstrip(" \t")))  # a heading is one line
         or quote.count(">") > opener_quote.count(">")
         or bool(ATX_HEADING_RE.match(content) or THEMATIC_OR_SETEXT_RE.match(content))
+        or bool(ONE_COMMENT_LINE_RE.match(content))  # ``{/* x */}`` on its own: a block
         or bool(NEW_LIST_ITEM_RE.match(content))
         or bool((in_list or leaving_quote) and LIST_ITEM_RE.match(content))
         or _is_tag_only(INLINE_CODE_RE.sub(_mask_text, line))
@@ -392,7 +390,7 @@ def _crosses_block(text: str, start: int, end: int, in_list: bool) -> bool:
     return False
 
 
-def _prose_only(without_fences: str) -> str:
+def _prose_only(without_fences: str, *, escapes: bool = True) -> str:
     """Return ``without_fences`` (``_without_fences``) with inline code, backslash escapes
     (``\\<``) and closed HTML comments masked (``TEXT_MASK``, ``COMMENT_MASK``).
 
@@ -400,9 +398,38 @@ def _prose_only(without_fences: str) -> str:
     line by line (see ``_mask_code_spans``).
     """
     prose = _mask_code_spans(without_fences)
-    prose = BACKSLASH_ESCAPE_RE.sub(_mask_text, prose)
+    if escapes:
+        prose = BACKSLASH_ESCAPE_RE.sub(_mask_text, prose)
 
-    return HTML_COMMENT_RE.sub(_mask_comment, prose)
+    return _mask_comments(prose)
+
+
+def _mask_comments(text: str) -> str:
+    """Mask each ``<!-- ... -->`` closed on its line (``COMMENT_MASK``), as
+    ``HTML_COMMENT_RE`` would match them, in linear time: a regex with ``.*?`` scans to the
+    end of the line again for every unclosed ``<!--``.
+    """
+    parts = []
+    done = 0
+    position = 0
+    while (start := text.find("<!--", position)) != -1:
+        line_end = text.find("\n", start)
+        line_end = len(text) if line_end == -1 else line_end
+        end = text.find("-->", start + 4, line_end)
+        if end == -1:  # no "-->" left on this line: no later "<!--" on it closes either
+            position = line_end
+            continue
+        parts += [text[done:start], _fill(text[start : end + 3], COMMENT_MASK)]
+        done = position = end + 3
+    parts.append(text[done:])
+
+    return "".join(parts)
+
+
+def _unclosed_comment_starts(line: str) -> list[int]:
+    """Where a ``<!--`` has no ``-->`` after it on ``line`` (linear, unlike a lookahead)."""
+    last_close = line.rfind("-->")
+    return [match.start() for match in re.finditer("<!--", line) if last_close < match.end()]
 
 
 def _is_tag_only(line: str) -> bool:
@@ -417,8 +444,9 @@ def _is_tag_only(line: str) -> bool:
 
 
 def _tag_scan_line(prose_line: str) -> str:
-    """``prose_line`` with what is never a tag blanked: block markers, ``](<...>)`` and the
-    ``<!--`` of an unclosed comment (reported on its own). The ``http(s)``/``mailto``
+    """``prose_line`` with what is never a tag blanked: block markers and the ``<!--`` of an
+    unclosed comment (reported on its own). Link destinations are masked per paragraph
+    (``_check_paragraph``), as a link's text may span lines. The ``http(s)``/``mailto``
     autolinks ``rewrite_autolinks`` turns into links are masked as text. Other autolinks
     (``<ftp://x>``, ``<a@b.c>``) stay: MDX rejects them, and the scan reports them as a
     stray ``<``.
@@ -426,10 +454,11 @@ def _tag_scan_line(prose_line: str) -> str:
     Blanking the ``>`` of a blockquote lets a tag wrapped inside a quote match.
     """
     line = BLOCK_PREFIX_RE.sub(_blank, prose_line, count=1)
-    line = LINK_DESTINATION_RE.sub(_blank, line)
     line = AUTOLINK_RE.sub(_mask_text, line)
+    for start in _unclosed_comment_starts(line):
+        line = line[:start] + "    " + line[start + 4 :]
 
-    return HTML_COMMENT_OPEN_RE.sub(_blank, line)
+    return line
 
 
 def _table_lines(lines: list[str]) -> set[int]:
@@ -454,7 +483,9 @@ def _table_lines(lines: list[str]) -> set[int]:
     return rows
 
 
-def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tuple[int, str]]:
+def _unclosed_tags(
+    source_lines: list[str], prose_lines: list[str], raw_lines: list[str]
+) -> list[tuple[int, str]]:
     """Return ``(line_number, reason)`` for tags MDX cannot close.
 
     MDX ends an inline element at the end of its paragraph, so ``<details>``
@@ -487,7 +518,8 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
     failures: list[tuple[int, str]] = []
     table_rows = _table_lines(source_lines)
     directive_fences = _directive_fences(source_lines)
-    paragraph: list[tuple[int, str]] = []  # (line_number, text to scan)
+    # (line_number, text to scan, the same with backslash escapes kept: ``_check_paragraph``)
+    paragraph: list[tuple[int, str, str]] = []
     in_list = False
     lists = _Lists()
     depth = 0  # blockquote depth of the current paragraph
@@ -500,8 +532,10 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
         _check_paragraph(paragraph, failures)
         paragraph.clear()
 
-    for index, (source, prose) in enumerate(zip(source_lines, prose_lines, strict=True)):
+    lines = zip(source_lines, prose_lines, raw_lines, strict=True)
+    for index, (source, prose, raw) in enumerate(lines):
         line_number = index + 1
+        scan, raw_scan = _tag_scan_line(prose), _tag_scan_line(raw)
         quote = QUOTE_PREFIX_RE.match(source)[0]
         stripped = source[len(quote) :].strip(MD_WHITESPACE)
 
@@ -515,7 +549,7 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
         if _is_tag_only(prose):
             _end_paragraph()
             block = (quote.count(">"), lists.line(source, new_block=True))
-            _check_flow_tags(line_number, _tag_scan_line(prose), block, flow_tags, failures)
+            _check_flow_tags(line_number, scan, block, flow_tags, failures)
             continue
         # A table cell, a heading, a thematic break and a setext underline are blocks of
         # their own: each is checked alone. MDX trims a cell and a heading, so a "<" before
@@ -523,8 +557,12 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
         if index in table_rows:
             _end_paragraph()
             lists.line(source, new_block=True)
-            for cell in _tag_scan_line(prose).split("|"):
-                paragraph.append((line_number, cell.rstrip(MD_WHITESPACE)))
+            cell_start = 0
+            for cell in scan.split("|"):
+                raw_cell = raw_scan[cell_start : cell_start + len(cell)]
+                cell_start += len(cell) + 1
+                trimmed = cell.rstrip(MD_WHITESPACE)
+                paragraph.append((line_number, trimmed, raw_cell[: len(trimmed)]))
                 _end_paragraph()
             continue
         if (
@@ -534,7 +572,8 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
         ):
             _end_paragraph()
             lists.line(source, new_block=True)
-            paragraph.append((line_number, _tag_scan_line(prose).rstrip(MD_WHITESPACE)))
+            trimmed = scan.rstrip(MD_WHITESPACE)
+            paragraph.append((line_number, trimmed, raw_scan[: len(trimmed)]))
             _end_paragraph()
             continue
 
@@ -552,17 +591,39 @@ def _unclosed_tags(source_lines: list[str], prose_lines: list[str]) -> list[tupl
             # A paragraph inside a list starts with a marker or is indented under one.
             in_list = lists.line(source, new_block=True)
             depth = quote.count(">")
-        paragraph.append((line_number, _tag_scan_line(prose)))
+        paragraph.append((line_number, scan, raw_scan))
 
     _end_paragraph()
     failures.extend((line_no, f"unclosed '<{name}>' block") for name, line_no, _ in flow_tags)
     return failures
 
 
+def _valid_attributes(attrs: str) -> bool:
+    """Whether JSX accepts ``attrs``: names, each with no value or a quoted / braced one.
+
+    Linear: one name and value at a time. A name needs whitespace before it, except right
+    after a quoted or braced value (``<p a="1"b>`` is valid MDX).
+    """
+    position = 0
+    needs_space = True
+    while True:
+        space = SPACE_RE.match(attrs, position)
+        if space.end() == len(attrs):
+            return True
+        if needs_space and space.end() == position:
+            return False
+        name = ATTR_NAME_RE.match(attrs, space.end())
+        if not name:
+            return False
+        value = ATTR_VALUE_RE.match(attrs, name.end())
+        position = value.end() if value else name.end()
+        needs_space = not value
+
+
 def _attribute_failure(tag: re.Match[str]) -> str | None:
     """The failure for a tag whose attributes JSX rejects, else ``None``."""
     attrs = tag["attrs"] or ""
-    if JSX_ATTRS_RE.fullmatch(attrs):
+    if _valid_attributes(attrs):
         return None
     if UNQUOTED_VALUE_RE.search(attrs):
         return f"unquoted attribute value in '<{tag['name']}>'"
@@ -614,6 +675,20 @@ def _check_flow_tags(
 
 #: A run of ``*`` or ``_``: may open or close emphasis (``*a*``) or strong (``**a**``).
 DELIMITER_RUN_RE = re.compile(r"\*+|_+")
+#: An inline link or image: ``[text](dest "title")``, ``![alt](<dest>)``. The text may hold
+#: one level of brackets, the destination one level of parentheses; a destination starting
+#: with ``<`` must be ``<...>``. What is in ``target`` (the parentheses) is never a tag:
+#: ``[a](a<b>)`` links to ``a<b>``.
+INLINE_LINK_RE = re.compile(
+    r"!?\[(?P<text>(?:[^\[\]\\]|\\.|\[(?:[^\[\]\\]|\\.)*+\])*+)\]"
+    r"(?P<target>\([ \t\n]*+(?:<[^<>\n]*+>|(?!<)(?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*+\))*+)"
+    r"(?:[ \t\n]++(?:\"[^\"]*+\"|'[^']*+'|\([^()]*+\)))?[ \t\n]*+\))"
+)
+#: A GFM autolink literal (``https://x/a*b``, ``www.x.com``), up to whitespace, ``<`` or
+#: ``](``: its ``*`` and ``_`` are part of the URL. Trailing ``?!.,:*_~``, an unbalanced ``)`` or ``&x;`` are not
+#: (``_autolink_literal_spans``), so ``https://x/*`` still ends with a delimiter.
+AUTOLINK_LITERAL_RE = re.compile(r"(?<![A-Za-z0-9\[])(?:https?://|www\.)(?:(?!\]\()[^\s<])+")
+AUTOLINK_TRAILING_ENTITY_RE = re.compile(r"&[A-Za-z0-9]+;$")
 
 
 @dataclass
@@ -629,6 +704,14 @@ class _Delimiter:
     order: int  # index in the text's runs, kept when others are removed
 
 
+def _running_max(values) -> list[int]:
+    """Each value replaced by the largest so far (to test a position against nested spans)."""
+    result = []
+    for value in values:
+        result.append(max(value, result[-1]) if result else value)
+    return result
+
+
 def _char_kind(char: str) -> str:
     """``"space"``, ``"punct"`` or ``"other"``, as CommonMark's flanking rules see ``char``.
 
@@ -641,18 +724,67 @@ def _char_kind(char: str) -> str:
     return "other"
 
 
-def _emphasis_spans(text: str, skip: list[tuple[int, int]]) -> list[tuple[int, int]]:
+def _autolink_literal_spans(text: str, brackets: str) -> list[tuple[int, int]]:
+    """``(start, end)`` of each GFM autolink literal in ``text``, trailing punctuation off.
+
+    As in micromark, there is none after an unclosed ``[`` (``[x https://x/a`` is text).
+    ``brackets`` is ``text`` with escapes and code masked, to count the ``[`` and ``]``.
+    """
+    open_brackets = []  # unclosed "[" count before each position
+    depth = 0
+    for char in brackets:
+        open_brackets.append(depth)
+        if char == "[":
+            depth += 1
+        elif char == "]" and depth:
+            depth -= 1
+    spans = []
+    for match in AUTOLINK_LITERAL_RE.finditer(text):
+        if open_brackets[match.start()]:
+            continue
+        url = match[0]
+        while url:
+            if url[-1] in "?!.,:*_~" or url[-1] == ")" and url.count(")") > url.count("("):
+                url = url[:-1]
+            elif entity := AUTOLINK_TRAILING_ENTITY_RE.search(url):
+                url = url[: entity.start()]
+            else:
+                break
+        spans.append((match.start(), match.start() + len(url)))
+    return spans
+
+
+def _emphasis_spans(
+    text: str,
+    skip: list[tuple[int, int]],
+    links: list[re.Match[str]],
+    literals: list[tuple[int, int]],
+) -> list[tuple[int, int]]:
     """``(start, end)`` of each emphasis or strong span in ``text``, delimiters included.
 
     CommonMark's delimiter algorithm ("process emphasis") as micromark (MDX's parser) runs
-    it, without links. Runs inside ``skip`` (tags) are not delimiters. ``2 * 3 * 4`` and
+    it. Runs inside ``skip`` (tags) are not delimiters. Emphasis in a link's text is found
+    on its own (``[*a](x) b*`` has none); a link's target and an autolink literal's URL
+    are not scanned (``[g](https://x/*)``, ``https://x/*a``). ``2 * 3 * 4`` and
     ``snake_case`` have none.
     """
-    skip_starts = [start for start, _ in skip]  # sorted, not overlapping
+    spans = []
+    for link in links:
+        spans += _delimiter_spans(text, skip, link.start("text"), link.end("text"))
+    outer_skip = sorted(skip + [link.span() for link in links] + literals)
+    return spans + _delimiter_spans(text, outer_skip, 0, len(text))
+
+
+def _delimiter_spans(
+    text: str, skip: list[tuple[int, int]], start: int, end: int
+) -> list[tuple[int, int]]:
+    """The emphasis spans of the delimiter runs in ``text[start:end]`` outside ``skip``."""
+    skip_starts = [skip_start for skip_start, _ in skip]  # sorted; spans may nest
+    skip_ends = list(_running_max(span[1] for span in skip))
     delimiters: list[_Delimiter] = []
-    for run in DELIMITER_RUN_RE.finditer(text):
+    for run in DELIMITER_RUN_RE.finditer(text, start, end):
         inside = bisect_right(skip_starts, run.start()) - 1
-        if inside >= 0 and run.start() < skip[inside][1]:
+        if inside >= 0 and run.start() < skip_ends[inside]:
             continue
         before = _char_kind(text[run.start() - 1] if run.start() else "")
         after = _char_kind(text[run.end()] if run.end() < len(text) else "")
@@ -745,37 +877,74 @@ def _innermost_spans(
     return result
 
 
-def _check_paragraph(paragraph: list[tuple[int, str]], failures: list[tuple[int, str]]) -> None:
+def _check_paragraph(
+    paragraph: list[tuple[int, str, str]], failures: list[tuple[int, str]]
+) -> None:
     """Append the failures of one paragraph to ``failures``.
 
-    Matches its tags, and reports a ``<`` that does not start a whole tag (``x <a``,
-    ``<ftp://x>``) or is left at the end of its last line: with no next line in the
-    paragraph, MDX reaches the end of the paragraph inside a tag.
+    Matches its tags (a tag must open and close in the same emphasis and link text; a
+    link's target holds none), and reports a ``<`` that does not start a whole tag
+    (``x <a``, ``<ftp://x>``) or is left at the end of its last line: with no next line in
+    the paragraph, MDX reaches the end of the paragraph inside a tag.
     """
     if not paragraph:
         return
-    text = "".join(line for _, line in paragraph)
+    text = "".join(line for _, line, _ in paragraph)
+    raw = "".join(raw_line for _, _, raw_line in paragraph)  # escapes kept, same length
     starts = []
     offset = 0
-    for _, line in paragraph:
+    for _, line, _ in paragraph:
         starts.append(offset)
         offset += len(line)
 
     def _line_at(position: int) -> int:
         return paragraph[bisect_right(starts, position) - 1][0]
 
+    # Links first: what is in a link's target (``(...)``) is never a tag, so mask it.
+    tag_spans = [tag.span() for tag in TAG_RE.finditer(text)]
+    tag_starts_sorted = [start for start, _ in tag_spans]
+
+    def _in_tag(position: int) -> bool:
+        inside = bisect_right(tag_starts_sorted, position) - 1
+        return inside >= 0 and position < tag_spans[inside][1]
+
+    links = [link for link in INLINE_LINK_RE.finditer(text) if not _in_tag(link.start())]
+    chars, raw_chars = list(text), list(raw)
+    for link in links:
+        target_start, target_end = link.span("target")
+        chars[target_start:target_end] = _fill(text[target_start:target_end], TEXT_MASK)
+        raw_chars[target_start:target_end] = chars[target_start:target_end]
+    # An autolink literal takes in a backslash at its end (``https://x/a\*``), so the
+    # character after it is no longer escaped: unmask it.
+    literals = [
+        span
+        for span in _autolink_literal_spans("".join(raw_chars), "".join(chars))
+        if not _in_tag(span[0])
+    ]
+    unescaped_lt = []
+    for _, end in literals:
+        if end < len(chars) and raw_chars[end - 1] == "\\":
+            chars[end] = raw_chars[end]
+            if chars[end] == "<":
+                unescaped_lt.append(end)
+    text = "".join(chars)
+
     tags = list(TAG_RE.finditer(text))
     tag_starts = {tag.start() for tag in tags}
-    # The emphasis around each tag: a tag must open and close in the same one.
+    positions = [tag.start() for tag in tags]
+    # A tag must open and close inside the same emphasis, and the same link text.
     emphasis = _innermost_spans(
-        [tag.start() for tag in tags], _emphasis_spans(text, [tag.span() for tag in tags])
+        positions, _emphasis_spans(text, [tag.span() for tag in tags], links, literals)
     )
+    link_text = _innermost_spans(positions, [link.span("text") for link in links])
 
     open_tags: list[tuple[str, int, object]] = []  # (name, line_number, position)
     for tag in tags:
         opener = _match_tag(tag, _line_at(tag.start()), open_tags, tag.start(), failures)
         if opener and emphasis[opener[2]] != emphasis[tag.start()]:  # ``*a <b>x*</b>``
             failures.append((opener[1], f"'<{opener[0]}>' crosses emphasis ('*' or '_')"))
+        elif opener and link_text[opener[2]] != link_text[tag.start()]:  # ``[<b>a](x)</b>``
+            failures.append((opener[1], f"'<{opener[0]}>' crosses a link ('[...](...)')"))
 
     failures.extend(
         (line_no, f"unclosed '<{name}>' in paragraph") for name, line_no, _ in open_tags
@@ -784,8 +953,13 @@ def _check_paragraph(paragraph: list[tuple[int, str]], failures: list[tuple[int,
     for start in TAG_START_RE.finditer(text):
         if start.start() not in tag_starts:  # ``x <a`` at the end, ``<ftp://x>``, ``<!DOCTYPE``
             failures.append((_line_at(start.start()), "unexpected '<' in prose"))
+    for position in unescaped_lt:  # ``https://x/a\<``: the "<" is a real one now
+        after = text[position + 1 : position + 2]
+        at_end = not text[position + 1 :].strip("\r\n")
+        if position not in tag_starts and (at_end or after not in (" ", "\t", "\r", "\n")):
+            failures.append((_line_at(position), "unexpected '<' in prose"))
 
-    last_line, last_text = paragraph[-1]
+    last_line, last_text, _ = paragraph[-1]
     if EOL_ANGLE_RE.search(last_text):
         failures.append((last_line, "unexpected '<' in prose"))
 
@@ -807,7 +981,8 @@ def find_mdx_unsafe(source_path: Path, text: str) -> list[str]:
       ``<details><summary>x</summary>`` on one line with ``</details>`` further down.
     - a tag on a line of its own (``<details>``) not closed in the same block.
     - an attribute value that is not quoted or ``{...}`` (``<p align=center>``).
-    - a tag that opens and closes on different sides of emphasis (``*a <b>x*</b>``).
+    - a tag that opens and closes on different sides of emphasis (``*a <b>x*</b>``) or of
+      a link's text (``[<b>a](x)</b>``).
 
     Fenced blocks, inline code (including spans across lines), backslash escapes and
     closed HTML comments are not scanned for these.
@@ -817,7 +992,7 @@ def find_mdx_unsafe(source_path: Path, text: str) -> list[str]:
     lines = _split_lines(_prose_only(without_fences))
     failures: list[tuple[int, str]] = []
     for line_number, line in enumerate(lines, start=1):
-        if HTML_COMMENT_OPEN_RE.search(line):
+        if _unclosed_comment_starts(line):
             failures.append((line_number, "unclosed HTML comment"))
             continue
         if ANGLE_BRACKET_RE.search(line):
@@ -826,7 +1001,8 @@ def find_mdx_unsafe(source_path: Path, text: str) -> list[str]:
             failures.append((line_number, "stray '{' in prose"))
 
     source_lines = _split_lines(without_fences)
-    failures.extend(_unclosed_tags(source_lines, lines))
+    raw_lines = _split_lines(_prose_only(without_fences, escapes=False))
+    failures.extend(_unclosed_tags(source_lines, lines, raw_lines))
     failures = list(dict.fromkeys(failures))  # one failure per reason per line
     failures.sort(key=lambda failure: failure[0])  # stable: per-line order is kept
 
