@@ -172,6 +172,8 @@ def test_mdx_sanitize_skips_fenced_blocks():
         ("<p align=center>\n\nx\n\n</p>\n", ["README.md:1: unquoted attribute value in '<p>'"]),
         ("<a\nhref=x>y</a>\n", ["README.md:1: unquoted attribute value in '<a>'"]),
         ("<p a=>x</p>\n", ["README.md:1: invalid attribute in '<p>'"]),
+        # Stricter than MDX on purpose: every attribute needs whitespace before it.
+        ('<p a="1"b="2">y</p>\n', ["README.md:1: invalid attribute in '<p>'"]),
         # A code span ends with its paragraph, so an unclosed backtick hides no tag after it.
         ("- a `b\n- c <span>`\n", ["README.md:2: unclosed '<span>' in paragraph"]),
         ("1. a `b\n2. c <span>`\n", ["README.md:2: unclosed '<span>' in paragraph"]),
@@ -417,7 +419,7 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         "- a\n\n  <div>\n\n  x\n\n  </div>\n",
         # Quoted, braced or valueless attributes; ">" inside a quoted value.
         "<p align=\"center\">x</p> <p align='center'>y</p>\n",
-        '<input disabled> <p data-x="1" hidden>x</p> <p a="1"b="2">y</p>\n',
+        '<input disabled> <p data-x="1" hidden>x</p>\n',
         '<p align = "c">x</p> <p a="x>y">z</p>\n',
         # A code span may cross lines of one paragraph: lazy or indented lines, "2." outside a list.
         "> a `b\nc <span>`\n",

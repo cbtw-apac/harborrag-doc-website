@@ -64,7 +64,8 @@ Everything else in the checkout is treated as internal and never reaches the sit
      content (`- a` -> 2 columns, `1. a` -> 3): `  <div>` with no list around, or ` <div>`
      after `- a`, is in the document;
    - an attribute value that is not quoted or `{…}`: `<p align=center>`, `<img width=300 …>`
-     (JSX needs `align="center"`);
+     (JSX needs `align="center"`), or an attribute with no whitespace before it:
+     `<p a="1"b="2">` (stricter than MDX, which accepts it);
    - a tag that opens and closes on different sides of emphasis (`*a <b>x*</b>`,
      `<b>*x</b>*`) or of a link's text (`[<b>a](x)</b>`). Emphasis is found as MDX finds it:
      `2 * 3`, `snake_case`, `\*`, a `*` in a link target (`[g](https://x/*)`) or inside a bare

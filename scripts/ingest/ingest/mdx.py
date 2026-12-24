@@ -599,25 +599,24 @@ def _unclosed_tags(
 
 
 def _valid_attributes(attrs: str) -> bool:
-    """Whether JSX accepts ``attrs``: names, each with no value or a quoted / braced one.
+    """Whether ``attrs`` are valid: names, each with no value or a quoted / braced one, with
+    whitespace before every name.
 
-    Linear: one name and value at a time. A name needs whitespace before it, except right
-    after a quoted or braced value (``<p a="1"b>`` is valid MDX).
+    Linear: one name and value at a time. Stricter than MDX on purpose: MDX also takes
+    ``<p a="1"b>``, but requiring a space keeps the rule simple and such markup is a typo.
     """
     position = 0
-    needs_space = True
     while True:
         space = SPACE_RE.match(attrs, position)
         if space.end() == len(attrs):
             return True
-        if needs_space and space.end() == position:
+        if space.end() == position:  # no whitespace before this name
             return False
         name = ATTR_NAME_RE.match(attrs, space.end())
         if not name:
             return False
         value = ATTR_VALUE_RE.match(attrs, name.end())
         position = value.end() if value else name.end()
-        needs_space = not value
 
 
 def _attribute_failure(tag: re.Match[str]) -> str | None:
