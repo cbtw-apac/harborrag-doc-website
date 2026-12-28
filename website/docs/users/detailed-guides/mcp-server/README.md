@@ -14,8 +14,9 @@ HarborRAG MCP server, `harborrag-mcp` from the `harborrag-mcp-server` package,
 exposes eleven read-only tools that search and read your indexed content. Every
 call passes the same policy checks and is written to an audit log.
 
-To start the server and connect a client first, see
-[Setup and Integration](setup-and-integration.md).
+Start with the [MCP quick start](setup-and-integration.md), or go straight to
+[client setup](clients.md), [server operations](server-operations.md), or
+[search and HarborRAG Explorer](search-and-explorer.md).
 
 ## Tools
 
@@ -34,7 +35,7 @@ The ranges below are the effective values of the shipped
 
 | Tool | Required arguments | Optional arguments | Returns |
 | --- | --- | --- | --- |
-| `vector_search` | `query`, `tenant_id` | `top_k` (1–20, default 5), `lane` (`dense`/`sparse`/`hybrid`, default `hybrid`), `mode` (`flat`/`local_semantic`, default `flat`), `filters`, `observe_graph` (default false), `include_content` (default true), `score_threshold` (0.0–1.0) | Matching chunks, retrieval diagnostics and cost availability |
+| `vector_search` | `query`, `tenant_id` | `top_k` (1–20, default 5), `lane` (`dense`/`sparse`/`hybrid`, default `hybrid`), `mode` (`flat`/`local_semantic`, default `flat`), `filters`, `observe_graph` (default false; see [below](#observe_graph-returns-an-empty-observation)), `include_content` (default true), `score_threshold` (0.0–1.0) | Matching chunks, retrieval diagnostics and cost availability |
 | `fetch_evidence` | `tenant_id`, `items[].chunk_id` (1–10 items) | Expected document and version IDs per item | Canonical text, a citation locator, and `available`/`unavailable`/`output_limit` per item |
 | `get_document_context` | `tenant_id`, `document_id` | Expected version, one anchor (chunk or section path), `cursor`, `limit` (1–10), `include_outline` | `document_title`, ordered chunks, and a cursor bound to the tenant, principal and version |
 | `list_sources` | `tenant_id` | Source IDs, connector types, `cursor`, `limit` (1–20) | Only the source scopes the caller may read, with freshness metadata; never connection configuration |
@@ -53,7 +54,7 @@ What the catalog leaves out:
 - Ingestion is controlled through the CLI or the authenticated HTTP API, never
   through MCP.
 - A separate server, `harborrag-mcp-ui`, offers the interactive
-  [Explorer](setup-and-integration.md#explorer-mcp-ui-server): a UI that helps
+  [Explorer](search-and-explorer.md#explorer-mcp-ui-server): a UI that helps
   people search, read and trace the corpus, rather than an evidence source for
   models.
 
@@ -64,8 +65,8 @@ guide to which tool fits which question.
 
 Each deployment sets tool defaults and limits in
 [`config/mcp/server.yaml`](https://github.com/cbtw-apac/HarborRAG/blob/main/config/mcp/server.yaml); see
-[Tool configuration](setup-and-integration.md#tool-configuration). The shipped
-file sets `vector_search` `top_k` to 5 and leaves graph observation off. To see
+[Tool configuration](tool-configuration.md#tool-configuration). The shipped
+file sets `vector_search` `top_k` to 5 and leaves `observe_graph` off. To see
 the values a tenant actually gets, read `GET /api/tools?tenant_id=<tenant>` on
 the server's HTTP transport.
 
@@ -84,7 +85,10 @@ the server's HTTP transport.
 
 Over HTTP, tool calls accept `reader` and `owner` tokens that hold the tenant.
 Changing the server's configuration needs the `owner` token; see
-[Tenant-bound reader keys](setup-and-integration.md#tenant-bound-reader-keys-and-shared-corpus-access).
+[Tenant-bound reader keys](server-operations.md#tenant-bound-reader-keys-and-shared-corpus-access).
+Each credential may also send at most 10 requests per second and run 4 at once,
+by default; a request over a limit is refused before any tool runs. See
+[Request limits](server-operations.md#request-limits).
 
 ## Evidence and graph workflow
 
@@ -106,8 +110,8 @@ yet, or if selectors, relations or directions are unclear.
 Graph selectors take three exact forms:
 
 - a `node_key`
-- a `logical_id`
-- an exact, complete `title`, matched case-insensitively and never partially;
+- a `provider_id`
+- an exact, complete title (`exact_title`), matched case-insensitively and never partially;
   chunk nodes have no title
 
 In practice, pass a `chunk_id` from `vector_search`, which is also its `Chunk`
@@ -133,17 +137,18 @@ ontology properties describe the declared contract, not a promise that every
 node or relation stores them. Selector rules, traversal limits and defaults
 belong to each tool's input schema. The tool takes no arguments.
 
-## `observe_graph` is diagnostics, not evidence
+## `observe_graph` returns an empty observation
 
-`vector_search` with `observe_graph: true` adds a shallow provenance
-observation under the response's `diagnostics` field. It starts from up to ten
-of the returned `chunk_id`s, walks two hops in both directions, and summarizes
-the counts, documents and sections it touched.
+`vector_search` accepts `observe_graph: true`, but in this release it adds
+nothing: the server's retrieval service runs no graph observer, because the
+observer is wired only into a service without the semantic topology store, and
+the server always has one. The graph fields under the response's `diagnostics`
+stay empty, with no nodes, relations or documents, and the search results are
+the same as without it.
 
-It never loads the content of a newly found chunk and never ranks neighbouring
-evidence. A graph failure leaves an empty observation instead of failing the
-search. Treat it as context for the results you already have, not as a way to
-retrieve more evidence for a model.
+To let the graph widen the results, set `mode` to `local_semantic`, which adds
+passages found by a bounded graph expansion. To navigate the graph itself, use
+the graph tools.
 
 ## Policy and audit status
 
@@ -173,11 +178,11 @@ explicitly.
 ## Call the tools from Python
 
 An application or test can run the same server in process; see
-[Use from Python](setup-and-integration.md#use-from-python).
+[Use from Python](tool-configuration.md#use-from-python).
 
 ## Next
 
-- [Setup and Integration](setup-and-integration.md): start the server, connect
+- [MCP quick start](setup-and-integration.md): start the server, connect
   Claude Desktop, Cursor or VS Code, issue reader keys, configure the tools.
 - [Chat](../../chat/README.md): the HTTP chat API.
 - [Troubleshooting](../../troubleshooting/README.md): when a client cannot

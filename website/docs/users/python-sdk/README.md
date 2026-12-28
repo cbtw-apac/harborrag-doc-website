@@ -15,8 +15,8 @@ for evidence and document reads and `memory` for conversation context.
 
 - A repository checkout with the local stack running, set up as in the
   [Quick Start](../../getting-started/quick-start.md). The checkout's workspace already
-  includes every HarborRAG package, so run your scripts from the checkout root with
-  `uv run python <your-script>.py`. Installing the packages into another environment is
+  includes every HarborRAG package and the Temporal client used below. Run scripts
+  from the checkout root. Installing the packages into another environment is
   described in [Installation](../../getting-started/installation.md).
 - A connection to ingest. A connection is one configured data source, and its
   `source_key` is the name the SDK uses for it; see
@@ -29,7 +29,7 @@ for evidence and document reads and `memory` for conversation context.
   Export at least `HARBORRAG_CONTROL_DB_URL` and `HARBORRAG_SECRETS_ENCRYPTION_KEY`
   with the stack's values, the object-store keys `HARBORRAG_OBJECT_STORE_ACCESS_KEY_ID`
   and `HARBORRAG_OBJECT_STORE_SECRET_ACCESS_KEY` (the stack's MinIO root user and
-  password), and the model gateway variables of `env/.env.models`.
+  password), and the model variables of `env/.env.models`.
 
 Without `HARBORRAG_CONTROL_DB_URL`, the SDK keeps connections and run state in a local
 SQLite file, `./harborrag_control.db`, while it reads and writes the same vector, graph
@@ -38,11 +38,16 @@ that way.
 
 ## Ingest and search
 
+Save this example as `search_docs.py`. It submits the ingestion to Temporal, so the
+worker does the indexing and can read the example folder mounted at `/data/sources`.
+Your Python process then searches the indexed passages.
+
 ```python
 import asyncio
 
 from harborrag import (
     AccessContext,
+    ExecutionMode,
     HarborRAG,
     HarborRAGConfig,
     IngestionRequest,
@@ -55,7 +60,8 @@ async def main() -> None:
         principal_id="user-1", tenant_id="DEFAULT", corpus_mode="tenant_shared"
     )
 
-    async with HarborRAG(HarborRAGConfig()) as harbor:
+    config = HarborRAGConfig(execution_mode=ExecutionMode.TEMPORAL)
+    async with HarborRAG(config) as harbor:
         result = await harbor.ingestion.run(
             IngestionRequest(access=access, connector_name="harborrag-workspace")
         )
@@ -71,12 +77,32 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-What each part does:
+Run it from the checkout root. With the Quick Start's environment files and default
+ports, this sets the values for the script in a subshell.
 
-- `HarborRAGConfig()` takes its settings from the environment and runs ingestion inline
-  (`execution_mode: direct`). `HarborRAG.from_config("<path>.yaml")` loads a file with
-  `execution_mode`, `discover_plugins` and `runtime` keys instead, and rejects any other
-  key. Entering the context starts the executor; leaving it closes the runtime.
+```bash
+(
+  set -a
+  . env/.env.database
+  . env/.env.models
+  export HARBORRAG_OBJECT_STORE_ACCESS_KEY_ID="$MINIO_ROOT_USER"
+  export HARBORRAG_OBJECT_STORE_SECRET_ACCESS_KEY="$MINIO_ROOT_PASSWORD"
+  uv run python search_docs.py
+)
+```
+
+The script prints the ingestion status and counts first, followed by the matching
+passages.
+
+### How the example works
+
+- `HarborRAGConfig` reads its runtime settings from the environment. The default
+  execution mode is `direct`. For inline ingestion of local files, use a connection
+  whose path exists on the machine running Python. The Quick Start connection uses
+  a path inside the worker container, which is why the example selects Temporal.
+- `HarborRAG.from_config("<path>.yaml")` loads `execution_mode`, `discover_plugins`
+  and `runtime` from a file. Entering the context starts the executor. Leaving it
+  closes the runtime.
 - `AccessContext` names the caller (`principal_id`) and the tenant it acts in
   (`tenant_id`); there is no ambient tenant. A tenant is the isolation boundary that owns
   data; see [Tenant and workspace status](../configuration/workspace-mode.md). The SDK
@@ -106,9 +132,11 @@ result = await harbor.ingestion.run(request)
 ```
 
 `run` waits for the result, an `IngestionResult` with `task_id`, `status`, `discovered`,
-`published`, `unchanged` and `failed`. Under `execution_mode: direct` it runs inline,
-without Temporal; under `execution_mode: temporal` it submits the run to Temporal and
-waits for it.
+`published`, `unchanged`, `failed` and `skipped`. Items left out at discovery, such as
+files outside the connection's `allowed_extensions`, count in `skipped` but not in
+`discovered`. A document skipped later, for example because it failed to parse, counts
+in both `failed` and `skipped`. Under `execution_mode: direct` it runs inline, without
+Temporal; under `execution_mode: temporal` it submits the run to Temporal and waits for it.
 
 For long runs, submit durably and control the workflow:
 
@@ -133,16 +161,17 @@ Cancelling a paused run releases that wait and stops at the same safe boundary.
 `status(task_id)` returns an `IngestionStatus` with `task_id`, `status`, `paused` and
 `cancel_requested`, and nothing more: no stages and no progress counts. Its `status` is
 the workflow's own state, such as `RUNNING`, not the HTTP API's run status (`queued`,
-`running`, `succeeded` and so on). `harborrag ingest watch` shows a richer view because
-it goes through the application service, which combines workflow status, per-stage
-progress and execution status; that view is not available through the SDK.
+`running`, `succeeded` and so on). `harborrag ingestions get` and
+`GET /v1/admin/ingestions/{ingestion_id}` show a richer view, with the run's status and
+counters, because they go through the application service; that view is not available
+through the SDK.
 
 `IngestionRequest` also accepts scoping and tuning fields: `task_id`, `connection_id`,
 `source_scope_id`, `path`, `pattern`, `recursive`, `updated_after`, `limit`,
 `include_attachments`, `filters`, `force_reprocess`, `discovery_page_size`,
 `discovery_concurrency` and `document_concurrency`. `force_reprocess=True` is the same
-switch as `"mode": "force"` on `POST /v1/admin/ingestions` and `--force-reprocess` on
-the CLI; see [Ingestion modes](../ingestion-modes.md).
+switch as `"mode": "force"` on `POST /v1/admin/ingestions` and `--mode force` on
+`harborrag ingestions start`; see [Ingestion modes](../ingestion-modes.md).
 
 ## Retrieval
 
@@ -242,7 +271,7 @@ constructs the connector, so the mapping it returns holds only the keys you supp
 
 `ingestion.run` cannot take a definition built this way: an `IngestionRequest` names a
 stored connection. To ingest it, create a connection through the API or
-`harborrag source add`.
+`harborrag connections create`.
 
 ## What needs backing services
 

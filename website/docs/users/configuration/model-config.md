@@ -1,125 +1,108 @@
 ---
 title: Model Configuration
-description: HarborRAG calls three kinds of model. A chat model writes answers, and
-  also extracts entities and summaries for the knowledge graph. An embedding model
-  turns…
+description: The model catalog, config/models/models.yaml, says which models HarborRAG
+  calls and how to reach them. Most setups keep it and set a few variables in…
 custom_edit_url: https://github.com/cbtw-apac/HarborRAG/edit/main/docs/users/configuration/model-config.md
 source_path: docs/users/configuration/model-config.md
 ---
 
-HarborRAG calls three kinds of model. A chat model writes answers, and also extracts
-entities and summaries for the knowledge graph. An embedding model turns text into
-vectors, the numbers that semantic search compares. A reranking model reorders
-search results by how well they answer the question. The model catalog,
-[`config/models/models.yaml`](https://github.com/cbtw-apac/HarborRAG/blob/main/config/models/models.yaml), says which models
-those are and how to reach them. This page explains the shipped catalog, how to point
-it at another provider, and how to check a catalog before anything calls a provider.
+The model catalog, [`config/models/models.yaml`](https://github.com/cbtw-apac/HarborRAG/blob/main/config/models/models.yaml),
+says which models HarborRAG calls and how to reach them. Most setups keep it and set a
+few variables in `env/.env.models`; `HARBORRAG_MODEL_CONFIG_PATH` selects another file.
 
-The catalog has one section per family, `chat`, `embed` and `rerank`, and uses two
-terms throughout:
+| Family | Catalog section | What it does |
+| --- | --- | --- |
+| Chat | `chat` | Writes answers, and extracts entities and summaries for the knowledge graph |
+| Embedding | `embed` | Turns text into vectors, the numbers that semantic search compares |
+| Reranking (optional) | `rerank` | Reorders search results by how well they answer the question |
 
-- A **logical model**, such as `primary`, is the stable name the application asks for.
-- A **deployment** is one concrete provider model behind a logical model: its
-  provider, the provider's model name, credentials and verified capabilities. A
-  logical model may have several deployments, aliases and ordered fallbacks.
+In each section, a **logical model**, such as `primary`, is the name the application
+asks for. A **deployment** is one concrete provider model behind it, with credentials
+and verified capabilities; a logical model may have several, plus aliases and fallbacks.
 
-The `config/models/` folder holds:
+## The shipped catalog
 
-- [`models.yaml`](https://github.com/cbtw-apac/HarborRAG/blob/main/config/models/models.yaml), the active catalog, which sends
-  chat, embedding and reranking through one LiteLLM proxy gateway;
-- [`models.production.example.yaml`](https://github.com/cbtw-apac/HarborRAG/blob/main/config/models/models.production.example.yaml),
-  a catalog that calls providers directly, with routing, fallbacks, reranking and
-  profiles.
+The shipped catalog defines one `primary` logical model per family, each with its own
+model name and key. All call one OpenAI-compatible endpoint: `https://api.openai.com/v1`
+unless `HARBORRAG_URL` names another, such as a LiteLLM proxy gateway.
 
-`HARBORRAG_MODEL_CONFIG_PATH` selects another catalog file.
+1. Create `env/.env.models` from `env-example/.env.models.example`.
+2. Set the required `HARBORRAG_CHAT_MODEL`, `HARBORRAG_CHAT_API_KEY`,
+   `HARBORRAG_EMBED_MODEL` and `HARBORRAG_EMBED_API_KEY`. Optionally set
+   `HARBORRAG_URL`, `HARBORRAG_EMBED_PROVIDER`, `HARBORRAG_RERANKER_MODEL` and
+   `HARBORRAG_RERANKER_API_KEY`.
+3. [Check the catalog](#check-a-catalog-before-you-use-it), then restart the API,
+   worker and MCP server.
 
-## The shipped gateway catalog
-
-A LiteLLM proxy gateway is a server that offers many model providers behind one
-OpenAI-compatible API and one key. HarborRAG does not run the gateway; point it at one
-you run or can use. LiteLLM explains how to run one in
-[LiteLLM Proxy Server](https://docs.litellm.ai/docs/simple_proxy).
-
-The repository's `config/models/models.yaml` defines one logical model named `primary`
-in each family, and every one of them calls the same gateway:
-
-- **Chat** uses the `direct_sdk` backend with one `provider: openai_compatible`
-  deployment at the gateway's URL and key, so the LiteLLM SDK calls the gateway as an
-  OpenAI-compatible endpoint. Topology extraction accepts only the `direct_sdk`
-  backend, which is why chat does not use the `litellm_proxy` backend.
-  `chat.security.allowed_providers` is `[openai, openai_compatible]`. The deployment
-  does not declare `reasoning_effort`: given a reasoning effort, a Claude model behind
-  the gateway answers in prose instead of the requested JSON schema, and topology
-  extraction and graph summaries need schema-constrained answers.
-- **Embedding** names `provider: cohere` with `custom_llm_provider: litellm_proxy` and
-  the gateway's URL and key. `provider: cohere` is what makes HarborRAG send Cohere's
-  `input_type`, `search_query` for questions and `search_document` for chunks, and the
-  gateway passes it on. The model writes 1536-dimension vectors in the embedding space
-  `harbor-cohere-embed-v4`.
-- **Reranking** names `provider: litellm_proxy` with the gateway's URL and key. Chat
-  retrieval uses it when `retrieval.rerank` is on; see
-  [Runtime settings](runtime-settings.md#rerank-chat-retrieval).
-
-The catalog reads five variables: `HARBORRAG_URL`, `HARBORRAG_API_KEY`,
-`HARBORRAG_CHAT_MODEL`, `HARBORRAG_EMBED_MODEL` and `HARBORRAG_RERANKER_MODEL`.
-[Model gateway environment](config-file-reference.md#model-gateway-environment)
-describes each one. In a repository checkout they go in `env/.env.models`, created
-from `env-example/.env.models.example`. All five are required: references expand
-eagerly, so leaving out the reranker model fails at load time even if you never switch
-reranking on.
+[Model endpoint environment](config-file-reference.md#model-endpoint-environment)
+describes each variable. References expand eagerly, so a missing embedding model name
+fails at load time even if you only chat.
 
 Do not confuse `HARBORRAG_EMBED_MODEL` with `HARBORRAG_EMBEDDING_MODEL`. The first is
-the gateway's name for the embedding model. The second, which you rarely need, selects
+the endpoint's name for the embedding model. The second, which you rarely need, selects
 a logical model of the catalog's `embed` section, such as `primary`.
 
-Changing the embedding model needs a re-index. Vectors written by the previous model
-have the same 1536 dimensions, so nothing reports an error: retrieval quality drops
-without warning until every source is re-ingested with `--force-reprocess` (or
-`harborrag source sync PROJECT/CONNECTION --mode force`).
+- **Chat** uses the `direct_sdk` backend (the only one topology extraction accepts)
+  with one `provider: openai_compatible` deployment; `chat.security.allowed_providers`
+  is `[openai, openai_compatible]`. It does not declare `reasoning_effort`: given one, a
+  Claude model behind a gateway answers in prose instead of the JSON schema that
+  topology extraction and graph summaries need.
+- **Embedding** expects 1536-dimension vectors (OpenAI's `text-embedding-3-small`,
+  Cohere's embed v4). The embedding space is named after `HARBORRAG_EMBED_MODEL`.
+- **Reranking** is off until `HARBORRAG_RERANKER_MODEL` names a model, then used when
+  [`retrieval.rerank`](runtime-settings.md#rerank-chat-retrieval) is on.
 
-### Optional memory model
+> **Changing the embedding model needs a re-index.** Vectors written by the previous
+> model have the same 1536 dimensions, so nothing reports an error: retrieval quality
+> drops without warning until every connection is re-ingested in `force` mode, for
+> example with `harborrag ingestions start default/harborrag-workspace --mode force`.
 
-The conversation-memory layer (query rewriting, fact extraction and session summaries)
-can use a cheaper model than chat. Add a `memory` logical model under `chat.models` in
-`config/models/models.yaml` and set `HARBORRAG_MEMORY_MODEL` in `env/.env.models` to
-the gateway's name for that model:
+### Use another OpenAI-compatible endpoint
 
-```yaml
-    memory:
-      deployments:
-        - name: gateway-memory
-          provider: openai_compatible
-          model: ${HARBORRAG_MEMORY_MODEL}
-          api_base: ${HARBORRAG_URL}
-          api_key: ${HARBORRAG_API_KEY}
-          capabilities:
-            streaming: false
-            structured_output: true
-            json_mode: true
-            tools: false
+Set `HARBORRAG_URL` to the endpoint's base URL (the address before its
+`/chat/completions` and `/embeddings` paths), and use that endpoint's keys and model
+names as listed at its `/models` path, without a provider prefix such as `openai/`.
+HarborRAG does not run a gateway such as a LiteLLM proxy; see
+[LiteLLM Proxy Server](https://docs.litellm.ai/docs/simple_proxy).
+
+```text
+HARBORRAG_URL=https://gateway.example.com
+HARBORRAG_CHAT_MODEL=<the gateway's chat model name>
+HARBORRAG_CHAT_API_KEY=<gateway key>
+HARBORRAG_EMBED_MODEL=<the gateway's embedding model name>
+HARBORRAG_EMBED_API_KEY=<gateway key>
 ```
 
-The memory model calls the same gateway as `primary`, with the same URL and key.
-`HARBORRAG_MEMORY_PROVIDER` and `HARBORRAG_MEMORY_API_KEY` belong to a catalog that
-calls a provider directly.
+Every family uses this endpoint; for separate endpoints, give each deployment its own
+`api_base` in your own catalog. The embedding model must write 1536-dimension vectors,
+or the catalog's `expected_dimensions` must change with it.
 
-Extraction and summarization need schema-constrained answers, so the deployment must
-declare `structured_output` and `json_mode`. `HARBORRAG_MEMORY_MODEL_PROFILE` names the
-logical model the layer uses (`memory` by default); while no such model exists, the
-layer falls back to the default chat model.
+### Send Cohere embeddings and reranking through a gateway
+
+For a Cohere embedding model, set `HARBORRAG_EMBED_PROVIDER=cohere` so HarborRAG sends
+Cohere's `input_type`: `search_query` for questions, `search_document` for chunks. Leave
+it out for an OpenAI model: `input_type` is not part of OpenAI's embeddings API.
+
+To rerank chat passages, set `HARBORRAG_RERANKER_MODEL` to the gateway's rerank model
+name and `HARBORRAG_RERANKER_API_KEY` to its key. The key is required, even for a
+gateway that accepts rerank calls without one: the shipped catalog reranks through
+LiteLLM's Cohere route, which given a blank key would send an ambient `COHERE_API_KEY`,
+`CO_API_KEY` or `LITELLM_PROXY_API_KEY` to the gateway. With the model set and the key
+blank, retrieval refuses to connect with
+`HARBORRAG_RERANKER_API_KEY is empty, and the rerank model needs it`; the MCP server
+stops at startup, and the API fails each search and chat request. All three keys may be
+the same gateway key.
+
+Rerank calls go to `/v1/rerank` under `HARBORRAG_URL`. A URL that already ends in
+`/v1`, such as the default `https://api.openai.com/v1`, does not get a second one.
 
 ## Call a provider directly
 
-To skip the gateway, write deployments that name the provider itself. Get the
-provider's key from its own documentation, list the provider in the family's
-`security.allowed_providers`, and keep the key in an environment variable. Every
-family the application uses needs a section: chat for answers, `embed` for ingestion
-and retrieval, and `rerank` only for reranking.
-
-<details markdown="1">
-<summary>OpenAI</summary>
-
-The smallest chat family that calls one provider directly:
+To call a provider through its own API, write deployments that name the provider, list
+it in the family's `security.allowed_providers`, and keep its key in an environment
+variable. Every family the application uses needs a section: `chat` for answers,
+`embed` for ingestion and retrieval, and `rerank` only for reranking. The smallest chat
+family that calls OpenAI directly:
 
 ```yaml
 chat:
@@ -142,82 +125,52 @@ chat:
             tools: true
 ```
 
-</details>
-
-<details markdown="1">
-<summary>Azure OpenAI, with fallbacks and profiles</summary>
-
 [`models.production.example.yaml`](https://github.com/cbtw-apac/HarborRAG/blob/main/config/models/models.production.example.yaml)
-routes chat across two Azure OpenAI deployments with an Anthropic fallback, embeds
-with Azure OpenAI, reranks with Amazon Bedrock with a Cohere fallback, and defines
-`development` and `production` profiles. One of its chat deployments:
-
-```yaml
-        - name: azure-east
-          provider: azure_openai
-          model: azure/REPLACE_WITH_AZURE_DEPLOYMENT
-          deployment_name: REPLACE_WITH_AZURE_DEPLOYMENT
-          api_key: ${AZURE_OPENAI_API_KEY}
-          api_base: ${AZURE_OPENAI_ENDPOINT}
-          api_version: ${AZURE_OPENAI_API_VERSION}
-          weight: 3
-```
-
-It reads `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_VERSION`,
-`ANTHROPIC_API_KEY`, `COHERE_API_KEY` and `AWS_REGION`.
-
-</details>
-
-`env-example/.env.models.example` also keeps commented `HARBORRAG_CHAT_*` and
-`HARBORRAG_EMBED_*` examples for such a catalog. They stay commented because they set
-`HARBORRAG_CHAT_MODEL` and `HARBORRAG_EMBED_MODEL`, which the gateway values already
-use.
+routes chat across two `azure_openai` deployments with an Anthropic fallback, embeds
+with Azure OpenAI, and reranks with Amazon Bedrock with a Cohere fallback. It reads
+`AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_VERSION`,
+`ANTHROPIC_API_KEY`, `COHERE_API_KEY` and `AWS_REGION`. The commented
+`HARBORRAG_CHAT_*` and `HARBORRAG_EMBED_*` examples in `env-example/.env.models.example`
+are for such a catalog; they stay commented because the shipped catalog uses the same names.
 
 ## Environment and secret references
 
-`${NAME}` is required. `${NAME:-default}` supplies a default; reserve it for values
-that are not secret. References expand while the catalog loads, so a missing required
-variable fails validation before any provider call.
+- `${NAME}` is required and expands while the catalog loads, so a missing variable
+  fails validation before any provider call. `${NAME:-default}` supplies a default; use
+  it only for values that are not secret. The shipped rerank section reads
+  `${HARBORRAG_RERANKER_API_KEY:-}` only so the key may stay unset while reranking is off.
+- The loaders do not read `.env` files: export the variables, pass the file with
+  `uv run --env-file`, or use a secret manager. In Python, a `SecretResolver` and
+  `overrides` also apply; see [Load a family from Python](#load-a-family-from-python).
 
-The catalog loaders do not read `.env` files. In a checkout the CLI loads
-`env/.env.models` itself and Compose passes it to the containers; anywhere else,
-export the variables, pass the file with `uv run --env-file`, or use a secret manager.
+## What the catalog refuses
 
-A validated configuration can also come from a Python mapping with `from_dict(...)`,
-and a secret manager can provide a `SecretResolver` instead of plaintext values.
+The loader and model clients refuse values that would fail silently or misroute a key.
 
-## Profiles and precedence
-
-When the file has a top-level `profiles` mapping, pass `profile="name"` to
-`from_file`, or `--profile` to the commands below. A family's configuration is layered
-as:
-
-```text
-family base < selected profile < code overrides < request fields
-```
-
-Nested mappings merge recursively; lists and scalar values replace the lower-precedence
-value.
+| Case | What happens |
+| --- | --- |
+| Duplicate or unknown keys | A key written twice in one mapping is refused, in YAML and JSON. A catalog with a `chat`, `embed` or `rerank` section may hold no other top-level key, so a misspelled section fails instead of turning its family off; for example `model configuration has unknown top-level key(s): profiles`. |
+| Padding and line breaks | `api_key`, `model`, `api_base`, `deployment_name` and an embedding model's `embedding_space` are trimmed, so a trailing carriage return from Windows line endings names the same embedding space. A line break inside one of these values is refused, naming the field. A model name or embedding space that is blank after trimming fails at load. |
+| Blank keys | A deployment whose `api_key` is empty or only whitespace is refused when its client is built, with `openai_compatible deployment 'openai-compatible-chat' has an empty api_key; set the variable it reads`. Otherwise LiteLLM would send an ambient key, such as `OPENAI_API_KEY` or `COHERE_API_KEY`, to the endpoint. This applies to every chat, embedding and rerank provider, `litellm_proxy`, `vllm` and `infinity` included. A rerank key is also checked when retrieval connects, by `harborrag doctor` and by `validate --family rerank`, naming the empty variable, such as `HARBORRAG_RERANKER_API_KEY`. The `litellm_proxy` backend's `chat.backend.proxy.api_key` is trimmed too and must not be empty; it fails at load. |
+| Absent keys | A deployment of `openai_compatible`, `litellm_proxy`, `vllm`, `infinity`, `ollama` or `custom` without `api_key` (for a server that takes no key) sends the fixed, public placeholder `harborrag-no-api-key`, so LiteLLM never sends an ambient key such as `OPENAI_API_KEY`, `HOSTED_VLLM_API_KEY` or `LITELLM_PROXY_API_KEY` there. A server that needs a key answers `401`: set its `api_key`. Providers that take ambient credentials, such as `bedrock`, are not changed, so a `custom` deployment that reaches Amazon Bedrock uses the `bedrock` provider. LiteLLM's Ollama model lookup still sends `OLLAMA_API_KEY` to `OLLAMA_API_BASE` (`http://localhost:11434` unless set), which no deployment setting reaches, so leave `OLLAMA_API_KEY` unset for the API, the workers and the MCP server. |
+| Credential headers | A header whose name contains `key`, `token`, `auth`, `secret`, `signature` or `cookie`, in any case, is a credential: its value is masked in printed and rendered configuration. Request headers with such a name, for example `X-Goog-Api-Key`, `Idempotency-Key` or `X-CSRF-Token`, are refused unless `security.allow_request_auth_headers` is on; the `litellm_proxy` chat backend always refuses them. |
 
 ## Check a catalog before you use it
 
-These commands check structure and variable resolution without calling a provider.
-They do not prove that a key or model name works.
+`validate` checks structure and variable resolution without calling a provider; it
+does not prove that a key or model name works.
 
 ```bash
 uv run --env-file env/.env.models \
   python -m harborrag_adapters.models validate config/models/models.yaml --family chat
 ```
 
-You should see:
+You should see `valid chat configuration: config/models/models.yaml`. Run it with
+`--family embed` too, and with `--family rerank` once `HARBORRAG_RERANKER_MODEL` is set;
+with reranking off, it exits 2 with `String should have at least 1 character`.
 
-```text
-valid chat configuration: config/models/models.yaml
-```
-
-Run it with `--family embed` and `--family rerank` too. `explain` prints the resolved
-configuration of one family as JSON, and `render` prints a sanitized copy as JSON or
-YAML (`--format`, `--output`):
+`explain` prints a family's resolved configuration as JSON; `render` prints a sanitized
+copy as JSON or YAML (`--format`, `--output`). Both accept a blank key.
 
 ```bash
 uv run --env-file env/.env.models \
@@ -228,51 +181,48 @@ AWS_REGION=us-east-1 COHERE_API_KEY=placeholder \
     config/models/models.production.example.yaml --family rerank --format yaml
 ```
 
-`harborrag doctor` also loads the catalog: its `models catalog` check fails and names
-any variable the catalog references that is blank.
+`harborrag doctor`'s `models catalog` check fails on a catalog the loader refuses and
+names each blank `${NAME}` variable, such as `HARBORRAG_CHAT_API_KEY is blank`. It skips
+a reference with a default, such as `${HARBORRAG_RERANKER_API_KEY:-}`, but once
+`HARBORRAG_RERANKER_MODEL` is set it fails on a blank reranker key, with
+`HARBORRAG_RERANKER_API_KEY is empty, and the rerank model needs it`. `validate` refuses
+the same within its family (`--family rerank` for the reranker key), prints
+`configuration error: <message>` and exits 2.
 
 ## How the application uses the catalog
 
-The HTTP API, the CLI and the MCP server do not build model clients themselves. The
-runtime loads the `chat` family from `HARBORRAG_MODEL_CONFIG_PATH` when first needed,
-owns one asynchronous client, and exposes it through `HarborRAG.chat`. Callers may
-select a logical model, but cannot provide a deployment, credential, base URL, header,
-tool definition or provider-specific parameter. To choose the model for a chat turn,
-see [Chat models](../chat/models.md).
+The runtime loads the `chat` family once and serves the API, the CLI and the MCP server
+through `HarborRAG.chat`. Callers may pick a logical model
+([Chat models](../chat/models.md)), never a deployment, credential, base URL, header,
+tool definition or provider-specific parameter. Prompt templates (`default`,
+`concise`) are separate; see [Chat](../chat/README.md).
 
-Stored prompts are separate from model configuration. The runtime packages the
-`default` and `concise` Markdown prompt templates; see [Chat](../chat/README.md).
+## Reliability and safety controls
+
+| Area | What to know |
+| --- | --- |
+| Supported controls | Timeouts, staged retry and failover, routing, circuit breakers, per-deployment concurrency, caching, singleflight, budgets, health state, connection pools, observability, and provider and base-URL allowlists. Chat also selects the `direct_sdk`, `litellm_router` or `litellm_proxy` transport |
+| Capabilities | Declare only those verified for the concrete provider model |
+| Embedding fallbacks | Keep them in the same embedding space and dimension |
+| Opt-ins | Enable custom providers, endpoint hosts, request auth headers, sensitive caching, and prompt and response logging only deliberately |
+| Tenants | Keep tenant identifiers in request metadata when tenant-isolated cache, budget or routing features require them |
+| Credentials | Keep them out of committed YAML, headers, fixtures and rendered output |
+
+For paid, credentialed checks, use the model smoke scripts in
+[Real-system smoke checks](../../developers/testing/README.md#real-system-smoke-checks).
 
 ## Load a family from Python
 
-Outside the repository's environment, install `harborrag-adapters[llm]` first.
+Install `harborrag-adapters[llm]` outside the repository's environment. Embedding and
+reranking use `HarborEmbedClientConfig`/`HarborEmbedClient` and
+`HarborRerankClientConfig`/`HarborRerankingClient`. `from_dict(...)` takes a mapping,
+a `SecretResolver` can supply secrets, and `from_file`/`from_dict` take `overrides`
+(nested mappings merge; lists and scalars replace).
 
 ```python
 from harborrag_adapters.models.chat import ChatClientFactory, HarborChatClientConfig
 
 config = HarborChatClientConfig.from_file("config/models/models.yaml")
 with ChatClientFactory.create(config) as client:
-    response = client.chat([{"role": "user", "content": "Summarize HarborRAG."}])
-    print(response.text)
+    print(client.chat([{"role": "user", "content": "Summarize HarborRAG."}]).text)
 ```
-
-Embedding and reranking use `HarborEmbedClientConfig`/`HarborEmbedClient` and
-`HarborRerankClientConfig`/`HarborRerankingClient`.
-
-## Reliability and safety controls
-
-The catalog supports timeouts, staged retry and failover, routing, circuit breakers,
-per-deployment concurrency, caching, singleflight, budgets, health state, connection
-pools, observability, and provider and base-URL allowlists. Chat also selects the
-`direct_sdk`, `litellm_router` or `litellm_proxy` transport.
-
-- Declare only capabilities verified for the concrete provider model.
-- Keep embedding fallbacks in the same embedding space and dimension.
-- Opt in deliberately to custom providers, endpoint hosts, request auth headers,
-  sensitive caching, and prompt and response logging.
-- Keep tenant identifiers in request metadata when tenant-isolated cache, budget or
-  routing features require them.
-- Keep credentials out of committed YAML, headers, fixtures and rendered output.
-
-For paid, credentialed checks, use the model smoke scripts in
-[Real-system smoke checks](../../developers/testing/README.md#real-system-smoke-checks).

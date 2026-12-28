@@ -60,7 +60,7 @@ document version would share a node.
 Each tenant's collections are named `{prefix}_{tenant}_{index}`. The prefix comes from
 `HARBORRAG_STORAGE_NAMESPACE_PREFIX` (default `harborrag`), so the default tenant writes
 `harborrag_DEFAULT_evidence`. See
-[One tenant namespace in every store](../../users/configuration/workspace-mode.md#one-tenant-namespace-in-every-store).
+[Store namespaces](tenant-isolation.md#store-namespaces).
 
 List the collections before you rebuild or remove anything. On the local dev stack, Qdrant
 listens on `http://127.0.0.1:6333`; elsewhere use your `HARBORRAG_QDRANT_URL`:
@@ -76,11 +76,12 @@ covers the API itself. These logical indexes are current:
 | Index | Written by |
 | --- | --- |
 | `evidence` | Ingestion: one point per evidence chunk |
-| `memories` | Chat long-term memory |
-| `contextual-v2-<fingerprint>`, `parent-v2-<fingerprint>` | Semantic topology derived vectors, built by `harborrag topology derive` |
+| `memories` | Long-term memory of earlier releases; 2.0.0 writes none |
+| `contextual-v2-<fingerprint>`, `parent-v2-<fingerprint>` | Semantic topology derived vectors, built by the topology runtime |
 
-`harborrag topology cleanup` previews the derived-vector and graph projections of retired
-builds, and `--apply` deletes them while keeping the frozen data.
+2.0.0 has no command, route or tool that previews or deletes the derived-vector and graph
+projections of retired topology builds. The runtime functions behind that work live in
+`harborrag_runtime/topology/maintenance.py` and have no operator entry point.
 
 A collection whose name ends in `_routes` is residue from before the route lane was removed.
 Nothing provisions, writes, searches or deletes it, and its points carry `preview` and
@@ -129,10 +130,11 @@ returns candidates. Missing or expired permission snapshots deny access.
 `AuthoritativeProjectionSearch` handles version activeness; the surrounding retrieval service
 applies access control.
 
-Connectors do not synchronize permission snapshots yet. Import them with
-`harborrag topology indexing permissions-import`, or run a tenant whose corpus is deliberately
-shared in `tenant_shared` mode; see
-[MCP Setup and Integration](../../users/detailed-guides/mcp-server/setup-and-integration.md).
+Connectors do not synchronize permission snapshots yet, and 2.0.0 has no command, route or
+tool that imports them (the runtime function `import_permissions` in
+`harborrag_runtime/topology/security_operations.py` has no operator entry point). Run a tenant
+whose corpus is deliberately shared in `tenant_shared` mode; see
+[Shared corpus access](../../users/detailed-guides/mcp-server/server-operations.md#shared-corpus-access).
 
 ## Entering the graph
 
@@ -172,7 +174,7 @@ This release has two ways to rebuild projections:
   projections from canonical artifacts. No CLI command or HTTP route starts it yet; the
   deployed ingestion smoke starts it through the runtime's Temporal client.
 
-To move a deployment between versions, follow [Upgrading](../../users/upgrading.md). Stored
+To move a deployment between versions, follow [Upgrading](../../users/upgrading/README.md). Stored
 projections are not migrated between 2.0.0a1 and 2.0.0a2, so that upgrade is a reset followed
 by a full re-ingest.
 

@@ -1,38 +1,50 @@
 ---
 title: Deployment
-description: Understand how HarborRAG's local stacks fit together, which service reads
-  which environment file, how to run the optional monitoring stack and build the CLI…
+description: Choose the part of the HarborRAG stack you want to run or inspect.
 custom_edit_url: https://github.com/cbtw-apac/HarborRAG/edit/main/docs/developers/deployment/README.md
 source_path: docs/developers/deployment/README.md
 ---
 
-Understand how HarborRAG's local stacks fit together, which service reads which environment
-file, how to run the optional monitoring stack and build the CLI and MCP images, and what a
-production deployment still needs.
+Choose the part of the HarborRAG stack you want to run or inspect.
 
-The deployment assets are at mixed maturity. The database Compose file supports local adapter
-smoke tests, the Temporal Compose file provides a runnable PostgreSQL-backed development
-server, and `scripts/deployment/dev.sh` composes those services with the control-plane API.
-The checked-in API, CLI, worker and MCP Dockerfiles are runnable local images. A production
-topology and remote MCP exposure still need operator-owned composition and security policy.
+| Goal | Start here |
+| --- | --- |
+| Start HarborRAG for the first time | [Quick Start](../../getting-started/quick-start.md) |
+| Start or rebuild selected services | [Run the API and worker](#run-the-api-and-worker) |
+| Check which files a process reads | [Prepare the environment files](#prepare-the-environment-files) |
+| Add metrics and dashboards | [Run the monitoring stack](#run-the-monitoring-stack) |
+| Build a CLI or MCP image | [Build the CLI and MCP images](#build-the-cli-and-mcp-images) |
+| Plan a staging or production deployment | [Production prerequisites](#what-a-production-deployment-still-needs) |
 
-To start the stack for the first time, follow the [Quick Start](../../getting-started/quick-start.md);
-to start, stop and rebuild one service at a time, see
-[Running HarborRAG from a checkout](../checkout-quick-start.md#6-start-the-services).
+The checked-in Compose files and images run the local development stack. Production
+topology and remote MCP exposure need operator-owned deployment and security controls.
 
 ## Prepare the environment files
 
 `scripts/deployment/dev.sh bootstrap` creates seven protected files in `env/` from the
-templates in `env-example/`, with mode `0600`, and mints the local MCP bearer token. Prefer it
-to copying templates by hand. Each service reads these files:
+templates in `env-example/`, with mode `0600`. It also generates the secrets encryption key,
+the local MCP bearer token and the passwords of the MCP server's read-only accounts. Prefer
+it to copying templates by hand. Each service reads these files:
 
-| Service | Reads |
+| Process | Environment files in `env/` |
 | --- | --- |
-| Data services (`docker-compose.database.yml`) | `env/.env.database` |
-| Temporal server and worker (`docker-compose.temporal.yml`) | `env/.env.database` and `env/.env.temporal`; the worker also receives `env/.env.connector`, `env/.env.parser` and `env/.env.models` |
-| API (`docker-compose.yml`) | `env/.env.database`, `env/.env.temporal`, `env/.env.connector`, `env/.env.models` and `env/.env.api`; the container itself receives only `env/.env.api` and `env/.env.models` |
-| MCP server (`scripts/deployment/mcp.sh`) | `env/.env.database`, `env/.env.mcp` (required) and `env/.env.models`; from `env/.env.api` only `HARBORRAG_ENV`, so it accepts the reader keys the API's environment issued |
-| Host `harborrag` command in a checkout | `env/.env.connector`, `env/.env.parser` and `env/.env.models`; from `env/.env.database` only the MinIO credentials and an uncommented `HARBORRAG_CONTROL_DB_URL` line with its encryption key |
+| Data services | `.env.database` |
+| Temporal server | `.env.database`, `.env.temporal` |
+| Temporal worker | `.env.database`, `.env.temporal`, `.env.connector`, `.env.parser`, `.env.models` |
+| API container | `.env.api`, `.env.models` |
+| MCP launcher | `.env.mcp`, optional `.env.models`, selected values from `.env.database` and `.env.api` |
+| Host CLI in a checkout | `.env.connector`, `.env.parser`, `.env.models`, selected values from `.env.database` and `.env.api` |
+
+- **API:** Compose also reads `.env.database`, `.env.temporal`, and `.env.connector` to
+  set values it passes to the container. The API and worker must use the same control
+  database and secrets encryption key.
+- **MCP:** The launcher takes the database name and its own read-only Postgres and MinIO
+  passwords from `.env.database`. It uses `HARBORRAG_ENV` from `.env.api` so it accepts
+  reader keys issued in the same environment.
+- **CLI:** From `.env.database` it takes MinIO credentials, the local source root, and an
+  uncommented control database URL with its encryption key. From `.env.api` it takes the
+  two corpus-access settings and the default tenant. See
+  [CLI checkout configuration](../../users/cli-reference/README.md#run-from-a-repository-checkout).
 
 `HARBORRAG_SECRETS_ENCRYPTION_KEY` in `env/.env.database` encrypts stored connector credentials
 in the control database, and the API and the Temporal worker must read the same value. The
@@ -56,6 +68,12 @@ When upgrading an existing checkout:
 
 - Add `HARBORRAG_SECRETS_ENCRYPTION_KEY`, `POSTGRES_PASSWORD` and `MINIO_ROOT_PASSWORD` to the
   existing protected `env/.env.database` before the next start.
+- `scripts/deployment/dev.sh up` (and `dev.sh api`) ends by creating or refreshing the
+  read-only accounts the MCP server connects with, once the API has migrated the database. It
+  writes `POSTGRES_MCP_PASSWORD` and `MINIO_MCP_PASSWORD` to `env/.env.database` when they are
+  blank. `scripts/deployment/dev.sh mcp-access` runs the same step on its own, for a stack you
+  started another way; see
+  [Read-only database and object-store accounts](../../users/detailed-guides/mcp-server/server-operations.md#read-only-database-and-object-store-accounts).
 - Monitoring uses a separate `env/.env.monitoring`. Create it from
   `env-example/.env.monitoring.example` and set `GRAFANA_ADMIN_PASSWORD`, as in
   [Run the monitoring stack](#run-the-monitoring-stack).
@@ -65,7 +83,7 @@ When upgrading an existing checkout:
   [Run the monitoring stack](#run-the-monitoring-stack).
 
 Compose refuses to start an affected service when one of these required values is absent.
-[Upgrading](../../users/upgrading.md) lists the other steps each release needs.
+[Upgrading](../../users/upgrading/README.md) lists the other steps each release needs.
 
 ## Run the data services
 
@@ -91,9 +109,13 @@ FalkorDB 4.20.1 can create and restore the knowledge-graph uniqueness constraint
 snapshot, but crashes when Redis replays the asynchronous `GRAPH.CONSTRAINT` command from
 AOF. The separate Redis service keeps AOF persistence.
 
-`dev.sh` accepts a `DATABASE_ENV_FILE` override and passes the selected file to Docker
-Compose. Change the example passwords before using the stack outside an isolated developer
-machine.
+`dev.sh` accepts a checkout-relative `DATABASE_ENV_FILE` override and passes the file to
+Docker Compose. Change the example passwords before using the stack outside an isolated
+developer machine.
+
+Every port is published on `HARBORRAG_DATA_BIND_ADDRESS`, `127.0.0.1` by default. Keep it on
+loopback: Qdrant, Redis and FalkorDB run without authentication, so anyone who reaches their
+ports can read and change the stored data.
 
 The database stack owns the `harborrag-data-network`, and it is the only Compose file that
 creates it: every other stack declares it `external: true`. Application containers and the
@@ -107,6 +129,9 @@ public APIs.
 
 ## Run the API and worker
 
+Run one API process per deployment so every connected client receives live ingestion events.
+The event bus is in memory. You can scale ingestion by adding worker replicas.
+
 `scripts/deployment/dev.sh` is the entrypoint for the local stack. `up` starts the data
 services, Temporal, a Temporal worker and the API, and returns only after the API process
 health check succeeds:
@@ -118,6 +143,13 @@ scripts/deployment/dev.sh up
 Each command owns one part: `temporal` never starts a worker, `worker` starts only the worker,
 and `api` starts the API with `--no-deps`. `dev.sh up --no-worker` omits the worker, and
 `dev.sh down` stops the topology in reverse order.
+
+`up` and `worker` take `--device cpu|gpu` to choose the CPU or the GPU worker image, and
+`down --volumes` passes `--volumes` to Compose, which removes the stack's named volumes.
+`dev.sh sharepoint-login [--logout] [--device cpu|gpu]` signs the worker in for a SharePoint
+connection with `auth_mode: device_code` and keeps the token in the
+`harborrag-sharepoint-tokens` volume; see
+[Delegated sign-in](../../users/configuration/connector-config.md#delegated-sign-in).
 
 The API and worker commands reuse Compose's existing local `harborrag-api-api` and
 `harborrag-temporal-temporal-worker` images by default. A missing image is built on the first
@@ -135,7 +167,8 @@ non-loopback published address. Authentication and CORS values belong in the ign
 
 The API's ops port `9465`, which serves `/metrics`, is published on loopback only. `dev.sh api`
 and `dev.sh up` generate the metrics scrape token, `HARBORRAG_METRICS_SCRAPE_TOKEN`, in
-`env/.env.api` when it is blank; `/metrics` answers only to that bearer token.
+`env/.env.api` when it is blank; `/metrics` answers only to that bearer token. Outside
+`dev.sh`, a blank token refuses every scrape with `401`.
 
 The API receives the model credentials from `env/.env.models` for chat completions and
 synchronous vector retrieval, while connector credentials stay with the ingestion workers.
@@ -255,23 +288,51 @@ configuration and the packaged chat prompts. They run as the non-root `harborrag
 Configuration paths inside the images point to `/app/config`; mount a replacement directory
 there read-only to deploy a different catalog.
 
-The CLI image uses `harborrag` as its entry point. Provide `env/.env.models` for chat, and the
-relevant service settings for retrieval or ingestion commands:
+The CLI image uses `harborrag` as its entry point, and its default command is
+`doctor -o json`, which runs without a project. Every other command needs a project
+directory: the image's working directory, `/var/lib/harborrag`, holds no `harborrag.yaml`
+and is not inside a checkout, so without one the command stops with exit 1. Without `-t`,
+stdout is not a terminal, so it prints the error envelope with `internal_error` and the
+message `no project found. …`; with `-t` or `-o table` it prints
+`harborrag: no project found. …`. Mount a directory that holds a
+`harborrag.yaml`, which may be empty, and name it with `HARBORRAG_PROJECT`; the image's
+`HARBORRAG_*_CONFIG_PATH` variables keep the catalogs at `/app/config`.
+
+A command that calls an operation also needs the service settings: `HARBORRAG_CONTROL_DB_URL`,
+`HARBORRAG_SECRETS_ENCRYPTION_KEY` and the store endpoints the container can reach, here in
+an environment file of your own, `cli.env`, and `env/.env.models` for chat. The container is
+not a checkout, so it reads no corpus-mode lines and `chat` runs on the default `source_acl`;
+add `HARBORRAG_CORPUS_ACCESS_MODE` and `HARBORRAG_CORPUS_SHARED_TENANT_ID` to `cli.env`, with
+the API's values, to answer from the shared corpus:
 
 ```bash
+mkdir -p cli-project && touch cli-project/harborrag.yaml
 docker run --rm \
   --env-file env/.env.models \
-  harborrag-cli chat "Explain HarborRAG." --json
+  --env-file cli.env \
+  --volume "$PWD/cli-project:/project:ro" \
+  --env HARBORRAG_PROJECT=/project \
+  harborrag-cli chat "Explain HarborRAG." -o json
 ```
 
 The MCP image uses `python -m harborrag_mcp_server` as its entry point and defaults to stdio.
 An MCP client must keep stdin attached with `-i`; real tool calls also need protected model
-and database settings and network-reachable data services. Its writable JSONL audit path is
-`/var/lib/harborrag/.harborrag/mcp-audit.jsonl`.
+settings, a read-only role's database URL and object-store keys, and network-reachable data
+services. Its writable JSONL audit path is `/var/lib/harborrag/.harborrag/mcp-audit.jsonl`.
 
 Use `scripts/deployment/mcp.sh --http` for the authenticated loopback HTTP transport and the
-local status and configuration UI. Remote MCP needs TLS and a production JWT/JWKS verifier,
-and the local container command intentionally does not provide it.
+local status page. Its container joins `harborrag-data-network`, and Docker publishes the
+port on `127.0.0.1` only. The container starts only while `HARBORRAG_ENV` is `dev`, the
+Compose default, because its listener beyond loopback and its plaintext links to the data
+services are development-only acknowledgements. The wrapper runs
+`harborrag-mcp --http --preflight` before it starts the server, so a missing setting is one
+line and not a restart loop. Remote MCP needs TLS and a production JWT/JWKS verifier, and
+the local container command intentionally does not provide it.
+
+The MCP image records the commit it was built from in its
+`org.opencontainers.image.revision` label. The wrapper passes it when it builds, compares it
+with the checkout on later runs and says when to rebuild. To stamp a manual build, add
+`--build-arg "HARBORRAG_GIT_REVISION=$(git rev-parse HEAD)"`.
 
 The Explorer MCP UI server is optional and separate. `scripts/deployment/mcp-ui.sh` builds
 `deploy/docker/Dockerfile.mcp-ui`, a layer over the MCP image that adds the `ui` extra and runs
@@ -279,12 +340,13 @@ The Explorer MCP UI server is optional and separate. `scripts/deployment/mcp-ui.
 `8011`. Its audit path is the same, inside its own `harborrag-mcp-ui-audit` volume. The MCP
 image and `mcp.sh` never include or start it.
 
-## Model download and warmup scripts
+## Local model smoke script
 
-`scripts/models/` contains helpers for Docling and FastEmbed downloads, warmup and local-model
-smoke checks. Inspect each script before use: provider and model downloads may need network
-access, substantial disk space and platform-specific runtimes. Keep caches outside container
-layers when they need an independent lifecycle.
+`scripts/models/smoke_test_local_models.py` sends one chat request, one streamed chat request
+and one embedding request to models served by vLLM on your machine, and prints each
+response. Its endpoints, `http://localhost:8000/v3` for chat and `http://localhost:8001/v3`
+for embeddings, and its model names are fixed in the script; port `8000` is also the API's
+default, so edit them to match your servers before you run it.
 
 ## Temporal and cloud directories
 
