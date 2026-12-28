@@ -48,7 +48,9 @@ TAG_RE = re.compile(
 #: Read one at a time by ``_valid_attributes``: a single pattern for the whole list can split
 #: a long word into "names" in exponentially many ways (``<placeholder for the ...>``).
 ATTR_NAME_RE = re.compile(r"[A-Za-z_:$][\w:.$-]*+")
-ATTR_VALUE_RE = re.compile(r"[ \t\r\n]*+=[ \t\r\n]*+(?:\"[^\"]*+\"|'[^']*+'|\{[^{}]*+\})")
+ATTR_VALUE_RE = re.compile(
+    r"[ \t\r\n]*+=[ \t\r\n]*+(?:\"[^\"]*+\"|'[^']*+'|\{(?:[^{}]|\{[^{}]*+\})*+\})"
+)
 SPACE_RE = re.compile(r"\s*+")
 UNQUOTED_VALUE_RE = re.compile(r"=\s*[^\s\"'{]")
 #: ``<`` that starts a tag, a closing tag or ``<!...>``; MDX fails unless a whole tag follows.
@@ -352,7 +354,7 @@ def _mask_code_spans(text: str) -> str:
     line_starts = [0]
     for line in lines:
         line_starts.append(line_starts[-1] + len(line))
-    fence_starts = {line_starts[index] for index in _directive_fences(lines)[0]}
+    fence_starts = sorted(line_starts[index] for index in _directive_fences(lines)[0])
     no_closer: set[int] = set()  # run lengths with no closing run left in the text
     parts = []
     done = 0
@@ -367,7 +369,7 @@ def _mask_code_spans(text: str) -> str:
         in_list = open_lists[bisect_right(line_starts, opener.start()) - 1]
         crosses = closer is not None and (
             _crosses_block(text, opener.start(), closer.start(), in_list)
-            or any(opener.start() < start < closer.start() for start in fence_starts)
+            or _any_between(fence_starts, opener.start(), closer.start())
         )
         if closer is None or crosses:
             position = opener.end()  # no closing run in this paragraph: plain backticks
@@ -378,6 +380,12 @@ def _mask_code_spans(text: str) -> str:
     parts.append(text[done:])
 
     return "".join(parts)
+
+
+def _any_between(sorted_values: list[int], low: int, high: int) -> bool:
+    """Whether a value of ``sorted_values`` lies strictly between ``low`` and ``high``."""
+    index = bisect_right(sorted_values, low)
+    return index < len(sorted_values) and sorted_values[index] < high
 
 
 def _crosses_block(text: str, start: int, end: int, in_list: bool) -> bool:
@@ -531,7 +539,7 @@ def _unclosed_tags(
     # Tags on tag-only lines (``<details>``): (name, line_number, block). MDX lets them span
     # paragraphs, but they must close in the same block: same blockquote depth, inside or
     # outside a list item alike, and in the same admonition (``:::note``) or outside all.
-    flow_tags: list[tuple[str, int, object]] = []
+    flow_tags: list[tuple[str, int, tuple[int, bool, int]]] = []
 
     def _end_paragraph() -> None:
         _check_paragraph(paragraph, failures)
@@ -635,13 +643,13 @@ def _attribute_failure(tag: re.Match[str]) -> str | None:
     return f"invalid attribute in '<{tag['name']}>'"
 
 
-def _match_tag(
+def _match_tag[T](
     tag: re.Match[str],
     line_number: int,
-    open_tags: list[tuple[str, int, object]],
-    extra: object,
+    open_tags: list[tuple[str, int, T]],
+    extra: T,
     failures: list[tuple[int, str]],
-) -> tuple[str, int, object] | None:
+) -> tuple[str, int, T] | None:
     """Match ``tag`` against ``open_tags``; append failures; return the opener it closes.
 
     An opening tag is pushed as ``(name, line_number, extra)``. A closing tag pops up to
@@ -667,8 +675,8 @@ def _match_tag(
 def _check_flow_tags(
     line_number: int,
     line: str,
-    block: tuple[int, bool],
-    flow_tags: list[tuple[str, int, object]],
+    block: tuple[int, bool, int],
+    flow_tags: list[tuple[str, int, tuple[int, bool, int]]],
     failures: list[tuple[int, str]],
 ) -> None:
     """Match the tags of a tag-only line against ``flow_tags``; append failures."""
@@ -742,18 +750,18 @@ def _parse_target(text: str, start: int) -> int | None:
     """
     size = len(text)
     position = start + 1
-    while position < size and text[position] in " \t\n":
+    while position < size and text[position] in " \t\r\n":
         position += 1
     if position < size and text[position] == "<":
         close = position + 1
-        while close < size and text[close] not in "<>\n":
+        while close < size and text[close] not in "<>\r\n":
             close += 1
         if close >= size or text[close] != ">":
             return None
         position = close + 1
     else:
         depth = 0
-        while position < size and text[position] not in " \t\n":
+        while position < size and text[position] not in " \t\r\n":
             if text[position] == "(":
                 depth += 1
                 if depth > 32:
@@ -766,7 +774,7 @@ def _parse_target(text: str, start: int) -> int | None:
         if depth:
             return None
     spaced = position
-    while position < size and text[position] in " \t\n":
+    while position < size and text[position] in " \t\r\n":
         position += 1
     if position > spaced and position < size and text[position] in "\"'(":
         closer = ")" if text[position] == "(" else text[position]
@@ -774,7 +782,7 @@ def _parse_target(text: str, start: int) -> int | None:
         if close == -1:
             return None
         position = close + 1
-        while position < size and text[position] in " \t\n":
+        while position < size and text[position] in " \t\r\n":
             position += 1
     if position < size and text[position] == ")":
         return position + 1
@@ -1040,7 +1048,7 @@ def _check_paragraph(
     )
     link_text = _innermost_spans(positions, [(link.text_start, link.text_end) for link in links])
 
-    open_tags: list[tuple[str, int, object]] = []  # (name, line_number, position)
+    open_tags: list[tuple[str, int, int]] = []  # (name, line_number, position)
     for tag in tags:
         opener = _match_tag(tag, _line_at(tag.start()), open_tags, tag.start(), failures)
         if opener and emphasis[opener[2]] != emphasis[tag.start()]:  # ``*a <b>x*</b>``

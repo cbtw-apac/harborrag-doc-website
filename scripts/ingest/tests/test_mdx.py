@@ -172,6 +172,8 @@ def test_mdx_sanitize_skips_fenced_blocks():
         ("<p align=center>\n\nx\n\n</p>\n", ["README.md:1: unquoted attribute value in '<p>'"]),
         ("<a\nhref=x>y</a>\n", ["README.md:1: unquoted attribute value in '<a>'"]),
         ("<p a=>x</p>\n", ["README.md:1: invalid attribute in '<p>'"]),
+        # A braced value may nest one level; the "{" itself is still reported, as everywhere.
+        ("<div style={{ color: 'red' }}>x</div>\n", ["README.md:1: stray '{' in prose"]),
         # Stricter than MDX on purpose: every attribute needs whitespace before it.
         ('<p a="1"b="2">y</p>\n', ["README.md:1: invalid attribute in '<p>'"]),
         # A code span ends with its paragraph, so an unclosed backtick hides no tag after it.
@@ -464,6 +466,8 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         "[![Diagram](<images/My Diagram.png>)](<images/My Diagram.png>)\n",
         "[a [b [c]]](<x y.md>)\n",
         "[a [b](<c d>) e](f)\n",
+        # CRLF line endings inside a link target.
+        "see [a](\r\n<b c>) d\r\n",
         # A block tag closed in the same admonition, or around a whole one.
         ":::note\n<div>\n\nx\n\n</div>\n:::\n",
         "<div>\n:::note\nx\n:::\n</div>\n",
@@ -524,8 +528,16 @@ def test_find_mdx_unsafe_accepts_safe_prose(text):
         ),
         # Many unclosed comment openings on one line.
         ("<!--" * 10000 + "\n", ["README.md:1: unclosed HTML comment"]),
+        # Many code spans in a document with many admonitions.
+        ("x `a` " * 8000 + "\n\n" + ":::note\nx\n:::\n" * 2000, []),
     ],
-    ids=["placeholder", "long-attribute-name", "repeated-equals", "unclosed-comments"],
+    ids=[
+        "placeholder",
+        "long-attribute-name",
+        "repeated-equals",
+        "unclosed-comments",
+        "spans-and-admonitions",
+    ],
 )
 def test_find_mdx_unsafe_is_fast_on_long_lines(text, expected):
     """Long, broken lines fail quickly with path:line instead of stalling ingest."""
