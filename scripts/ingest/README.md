@@ -46,10 +46,40 @@ Everything else in the checkout is treated as internal and never reaches the sit
    the line before it, contains `branding-compat`.
 5. **TOC** (`toc.py`): parse `docs/TOC.md` into sidebar categories.
 6. **MDX check** (`mdx.find_mdx_unsafe`): read each page's source file and fail with `path:line`
-   (line numbers as in the source file) on what MDX would reject or evaluate: a `{` in prose,
-   a `<` followed by something that cannot start a tag (`<=`, `<5`; `a < b` is fine), or a
-   `<!--` without `-->` on the same line. Fenced blocks, inline code (also across lines) and
-   closed comments are ignored.
+   (line numbers as in the source file) on what MDX would reject or evaluate:
+   - a `{` in prose;
+   - a `<` that does not start a whole tag: `<=`, `<5`, `` <`x` ``, `x <a` with no `>`, `<!DOCTYPE`,
+     an autolink other than `<https://…>` / `<mailto:…>` (e.g. `<ftp://…>`, `<a@b.c>`), a `<`
+     followed by NBSP, or a bare `<` right before the line break at the end of a paragraph,
+     list item or the file. `a < b`, `\<`, `a < ` (spaces after it) and a bare `<` at the end of
+     a line when the paragraph goes on in the next line are fine; at the end of a heading or a
+     table cell, which MDX trims, `a < ` fails too;
+   - a `<!--` without `-->` on the same line;
+   - a tag opened on a line with text and not closed in the same paragraph
+     (`<details><summary>…</summary>` on one line with `</details>` further down; put `<details>`
+     on its own line instead), a tag left open inside another (`<b><i>x</b>`), or a stray
+     closing tag (`</br>`);
+   - a tag on a line of its own (`<details>`) not closed in the same block (the document, the
+     same list item or blockquote). A line is in a list item only when indented to the item's
+     content (`- a` -> 2 columns, `1. a` -> 3): `  <div>` with no list around, or ` <div>`
+     after `- a`, is in the document;
+   - an attribute value that is not quoted or `{…}`: `<p align=center>`, `<img width=300 …>`
+     (JSX needs `align="center"`), or an attribute with no whitespace before it:
+     `<p a="1"b="2">` (stricter than MDX, which accepts it);
+   - a tag that opens and closes on different sides of emphasis (`*a <b>x*</b>`,
+     `<b>*x</b>*`) or of a link's text (`[<b>a](x)</b>`). Emphasis is found as MDX finds it:
+     `2 * 3`, `snake_case`, `\*`, a `*` in a link target (`[g](https://x/*)`) or inside a bare
+     URL (`https://x/a*b`) are not emphasis. A link's target is never a tag
+     (`[a](a<b>)` links to `a<b>`).
+
+   A paragraph ends at a blank line (spaces and tabs only, also a lone `>`), a tag-only line,
+   a line holding exactly one comment, a bullet or an item numbered `1` (any number inside a
+   list or on a line leaving a blockquote), a deeper blockquote, a heading, a
+   `---`/`***`/`===` line, a Docusaurus admonition fence (`:::note`, and the `:::` closing
+   it) or a table row (each cell is checked on its own). Fenced blocks, inline code,
+   backslash escapes, closed comments and `](<…>)` link targets are not scanned for tags.
+   Inline code may cross lines, but not the end of its paragraph: an unclosed backtick in one
+   list item does not hide a tag in the next.
 7. **links** (`links.py`, `anchors.py`): rewrite relative links to site links; files that are not
    published point to GitHub (`blob`/`tree`) or `raw.githubusercontent.com` for images. A link to a
    missing file fails with `path:line: broken link <target>`.
@@ -168,6 +198,10 @@ purpose, update `EXPECTED_PAGES` / `EXPECTED_SIDEBARS_TS` there and review the d
 | `Publication denied. Forbidden content found in:` | Remove the content upstream, or (if it is safe) adjust `deny.txt`. |
 | `path:line: <match>` from the branding guard | Update the wording upstream, or mark an intended mention with `<!-- branding-compat -->` on that line or the line above. |
 | `MDX-unsafe content in source docs:` | Upstream: wrap the text in backticks or a code fence, or escape it. |
+| `unclosed '<tag>' in paragraph` / `unclosed '<tag>' block` / `unclosed '<tag>' before '</other>'` / `unexpected '</tag>' in prose` | Upstream: put the opening tag on a line of its own (e.g. `<details>` above `<summary>`), or close it in the same paragraph. |
+| `unquoted attribute value in '<tag>'` / `invalid attribute in '<tag>'` | Upstream: quote the value, `<p align="center">` instead of `<p align=center>`. |
+| `'<tag>' crosses emphasis ('*' or '_')` | Upstream: open and close the tag on the same side of the `*`/`_`: `*a <b>x</b>*` or `<b>*a x*</b>`, not `*a <b>x*</b>`. |
+| `'<tag>' crosses a link ('[...](...)')` | Upstream: keep the tag inside the link text or around the whole link: `[<b>a</b>](x)` or `<b>[a](x)</b>`, not `[<b>a](x)</b>`. |
 | `path:line: broken link <target>` | Fix the link upstream, or publish the target file. |
 | `path:line: broken anchor <target>` | The target page exists but has no such heading. Fix the `#anchor` upstream to match the heading, e.g. `## Policy and audit status` is `#policy-and-audit-status`. |
 | `Could not determine product version from source` | The source has no `pyproject.toml` with `[project].version`; pass `--product-version` explicitly. |
