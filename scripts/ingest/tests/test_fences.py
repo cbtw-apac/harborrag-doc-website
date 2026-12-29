@@ -36,3 +36,21 @@ def test_in_code_block_fence_in_a_blockquote_ends_with_it():
     lines = ["> ```", "> <b", "> ```", "> ```", "> x", "", "<b"]
 
     assert in_code_block(lines) == [True, True, True, True, True, False, False]
+
+
+def test_in_code_block_quote_marker_inside_a_fence_is_code():
+    lines = ["```", "> ```", "<b", "```"]
+
+    assert in_code_block(lines) == [True, True, True, True]
+
+
+def test_in_code_block_fence_on_a_list_marker_ends_with_its_item():
+    lines = ["- ```", "  <b", "  ```", "- ```", "x <b"]
+
+    assert in_code_block(lines) == [True, True, True, True, False]
+
+
+def test_in_code_block_fence_on_a_list_marker_ends_at_a_blockquote():
+    lines = ["- ```", "> \t<"]
+
+    assert in_code_block(lines) == [True, False]

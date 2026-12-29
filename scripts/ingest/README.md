@@ -88,8 +88,8 @@ Everything else in the checkout is treated as internal and never reaches the sit
    and the `:::` closing it; the site sets `future.v4`, so `:::note Title` is a line of text)
    or a table row (each cell is checked on its own). Fenced blocks (closed only by a fence of
    the same character, at least as long: ` ```` ` can hold ` ``` `; one in a blockquote ends
-   with it), inline code, backslash escapes, closed comments and `](<…>)` link targets are not
-   scanned for tags. Inline code may cross lines, but not the end of its paragraph (an
+   with it, and one opened on a list marker, `- ```sh`, with its item), inline code, backslash
+   escapes, closed comments and `](<…>)` link targets are not scanned for tags. Inline code may cross lines, but not the end of its paragraph (an
    unclosed backtick in one list item or an admonition title does not hide a tag in the next
    line). An escaped backtick (`` \` ``) opens none. A tab after a list marker runs to the next
    tab stop (`-<TAB>x` puts the content at column 4), and an item numbered other than `1`
@@ -97,9 +97,11 @@ Everything else in the checkout is treated as internal and never reaches the sit
 
    Known gaps, all stricter than the build (ingest fails, the site would build): a JSX fragment
    `<>…</>`; a blockquote inside a list item (`- > <div>`); an empty `*` item right before a
-   link definition; a void tag split right after its name (`<br` / `>`). Source front matter
-   is not supported: ingest writes its own, and a `---` block in the source stays in the page
-   body, where it is checked as prose.
+   link definition; a void tag split right after its name (`<br` / `>`). One gap the other
+   way (the build fails, ingest passes): a fence inside a list item, opened on its own line,
+   is not ended by the end of the item, so an unclosed fence there hides what follows. Source
+   front matter is not supported: ingest writes its own, and a `---` block in the source stays
+   in the page body, where it is checked as prose.
 7. **links** (`links.py`, `anchors.py`): rewrite relative links to site links; files that are not
    published point to GitHub (`blob`/`tree`) or `raw.githubusercontent.com` for images. A link to a
    missing file fails with `path:line: broken link <target>`.

@@ -23,6 +23,8 @@ VOID_TAG_RE = re.compile(
 )
 #: A web URL and its authority (host, port, user), as ``_bad_url`` reads it.
 WEB_URL_RE = re.compile(r"(?:https?://|www\.)(?P<authority>[^/?#\\]*)", re.IGNORECASE)
+#: A bare URL GFM makes a link of: a domain character first (``http://>`` is no link).
+LITERAL_DOMAIN_RE = re.compile(r"(?:https?://|www\.)[A-Za-z0-9]", re.IGNORECASE)
 #: What a URL host can't hold (WHATWG "forbidden domain code points"), once ``%`` decoded.
 FORBIDDEN_HOST_RE = re.compile(r"[\x00-\x20\x7f#%/:<>?@\[\\\]^|]")
 #: A blank line inside a match: a tag cannot span paragraphs.
@@ -110,6 +112,10 @@ DIRECTIVE_OPEN_RE = re.compile(
     r"^(:{3,})[A-Za-z][\w-]*+(?:\[(?:[^\[\]\n]|\[[^\[\]\n]*+\])*+\])?(?:\{[^{}\n]*+\})?$"
 )
 DIRECTIVE_CLOSE_RE = re.compile(r"^(:{3,})[ \t]*$")
+#: A leaf directive (``::name[label]{attrs}``): a block of its own, it ends a paragraph.
+LEAF_DIRECTIVE_RE = re.compile(
+    r"^::[A-Za-z][\w-]*+(?:\[(?:[^\[\]\n]|\[[^\[\]\n]*+\])*+\])?(?:\{[^{}\n]*+\})?$"
+)
 #: GFM table delimiter row: ``| --- | :-: |``, ``---|---``.
 TABLE_DELIMITER_RE = re.compile(
     r"^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$|^\|[ \t]*:?-+:?[ \t]*\|[ \t]*$"
@@ -143,6 +149,14 @@ def self_close_void_tags(text: str) -> str:
     return VOID_TAG_RE.sub(_close_void_tag, text)
 
 
+def _changes_container(tag: str) -> bool:
+    """Whether a later line of ``tag`` starts with another blockquote depth (``<img`` / ``> x``):
+    then the ``>`` may be a blockquote marker, not the end of the tag. Left as is."""
+    first, *rest = tag.split("\n")
+    depth = QUOTE_PREFIX_RE.match(first)[0].count(">")
+    return any(QUOTE_PREFIX_RE.match(line)[0].count(">") != depth for line in rest)
+
+
 def _close_void_tag(match: re.Match[str]) -> str:
     """``<img src="a.png">`` -> ``<img src="a.png" />``, keeping any line break before ``>``."""
     space = match["space"] if "\n" in match["space"] else " "
@@ -164,6 +178,7 @@ def _close_split_void_tags(body: str) -> str:
             or BLANK_LINE_RE.search(match[0])
             or fenced[line]
             or code[match.start()] == TEXT_MASK
+            or _changes_container(match[0])
         ):
             return match[0]
         return _close_void_tag(match)
@@ -349,6 +364,7 @@ def _starts_block(line: str, opener_line: str, item_column: int | None) -> bool:
     return (
         not content
         or content.startswith(FENCE_MASK)
+        or bool(LEAF_DIRECTIVE_RE.match(content))
         or bool(ATX_HEADING_RE.match(BLOCK_PREFIX_RE.sub("", opener)))  # a heading is one line
         or quote.count(">") > opener_quote.count(">")
         or bool(ATX_HEADING_RE.match(content))
@@ -455,20 +471,32 @@ def _open_lists(lines: list[str]) -> list[int | None]:
     result = []
     after_blank = True
     in_paragraph = False  # the line before is paragraph text
+    depth = 0  # its ">"
     for line in lines:
+        quotes = QUOTE_PREFIX_RE.match(line)[0].count(">")
         content = QUOTE_PREFIX_RE.sub("", line, count=1).strip(MD_WHITESPACE)
-        fence = content.startswith(FENCE_MASK)  # an opening fence is a block, never text
-        # Outside a list, only a bullet or "1." may interrupt a paragraph: ``2024. It`` is text.
-        text = in_paragraph and not lists.open and not NEW_LIST_ITEM_RE.match(content)
+        # An opening fence (``- ```sh`` too) is a block, never text.
+        fence = LIST_MARKERS_RE.sub("", content).startswith(FENCE_MASK)
+        # Outside a list, only a bullet or "1." may interrupt a paragraph: ``2024. It`` is text
+        # (on a line leaving a blockquote, any number starts a list, as in _unclosed_tags).
+        text = (
+            in_paragraph
+            and quotes >= depth
+            and not lists.open
+            and not NEW_LIST_ITEM_RE.match(content)
+        )
         if content and not (text and LIST_ITEM_RE.match(content)):
             lists.line(line, new_block=after_blank or fence)
         result.append(lists.column if lists.open else None)
         after_blank = not content
+        if not in_paragraph or quotes >= depth:  # a lazy line keeps its paragraph's depth
+            depth = quotes
         in_paragraph = bool(content) and not (
             fence
             or ATX_HEADING_RE.match(content)
             or THEMATIC_OR_SETEXT_RE.match(content)
-            or _is_tag_only(line)
+            or _is_tag_only(content)
+            or LEAF_DIRECTIVE_RE.match(LIST_MARKERS_RE.sub("", content))
         )
 
     return result
@@ -724,9 +752,8 @@ def _unclosed_tags(
             _end_paragraph()
             _enter_quotes(quote.count(">"))
             continue
-        if stripped.startswith(
-            FENCE_MASK
-        ):  # a fenced block: ends the list it is less indented than
+        # A fenced block (``- ```sh`` too): it ends the list it is less indented than.
+        if LIST_MARKERS_RE.sub("", stripped).startswith(FENCE_MASK):
             _end_paragraph()
             lists.line(source, new_block=True)
             _enter_quotes(quote.count(">"))
@@ -773,8 +800,12 @@ def _unclosed_tags(
             (starts_item or not paragraph)
             and ATX_HEADING_RE.match(LIST_MARKERS_RE.sub("", stripped))  # ``- # Title``
         )
+        # A leaf directive (``::name``, remark-directive) is a block of one line, like a heading.
+        leaf = LEAF_DIRECTIVE_RE.match(stripped) or (
+            starts_item and LEAF_DIRECTIVE_RE.match(LIST_MARKERS_RE.sub("", stripped))
+        )
         if not lazy and (
-            THEMATIC_OR_SETEXT_RE.match(stripped) or heading or index in directive_fences
+            THEMATIC_OR_SETEXT_RE.match(stripped) or heading or leaf or index in directive_fences
         ):
             _end_paragraph()
             lists.line(source, new_block=True)
@@ -1277,7 +1308,10 @@ def _check_paragraph(
     ]
     # Docusaurus parses every link URL (``new URL()``) and fails the build on one it can't.
     urls = [(link.target_start, _link_destination(raw, link)) for link in links]
-    urls += [(start, raw[start:end]) for start, end in literals]
+    # A bare URL is a link only with a domain after "//" (``http://>`` is text).
+    urls += [
+        (start, raw[start:end]) for start, end in literals if LITERAL_DOMAIN_RE.match(raw, start)
+    ]
     for position, url in urls:
         if _bad_url(url):
             failures.append((_line_at(position), f"URL Docusaurus cannot parse: '{url}'"))

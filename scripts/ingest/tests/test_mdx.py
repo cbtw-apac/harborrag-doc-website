@@ -72,6 +72,8 @@ def test_mdx_safe_line_skips_inline_code():
         ('<img\n  src="a.png">\n', '<img\n  src="a.png" />\n'),
         ('`<img\nsrc="a">`\n', '`<img\nsrc="a">`\n'),
         ('<img\n\nsrc="a">\n', '<img\n\nsrc="a">\n'),
+        # A tag "closed" by a blockquote marker on the next line is left as is.
+        ("<img\n> x\n", "<img\n> x\n"),
         # Code on one line is kept; code across lines is rewritten like prose.
         ("`a <https://x>` and `b\n<br> c`\n", "`a <https://x>` and `b\n<br /> c`\n"),
     ],
@@ -245,6 +247,16 @@ def test_mdx_sanitize_skips_fenced_blocks():
         ("<https://x|y>\n", ["README.md:1: URL Docusaurus cannot parse: 'https://x|y'"]),
         # A fence left open in a blockquote ends with it.
         ("> ```\n> x\n\n<b\n", ["README.md:4: unexpected '<' in prose"]),
+        # A leaf directive (``::name``) is a block: the paragraph before it ends.
+        (
+            "a <b>\n::e\n</b>\n",
+            ["README.md:1: unclosed '<b>' in paragraph", "README.md:3: unexpected '</b>' in prose"],
+        ),
+        ("- ::e\n<\n=\n", ["README.md:2: unexpected '<' in prose"]),
+        # Leaving a blockquote, any number starts a list: the code span ends.
+        ("><summary>s</summary>\n4. `<\n4. `\n", ["README.md:2: unexpected '<' in prose"]),
+        # A fence on a list marker ends with its item.
+        ("- ```\nx <b\n", ["README.md:2: unexpected '<' in prose"]),
         # A tag-only line closes in the same list item, not a sibling or a nested one.
         ("- <b>\n- </b>\n", ["README.md:1: unclosed '<b>' block"]),
         ("- <b>\n-\n  </b>\n", ["README.md:1: unclosed '<b>' block"]),
@@ -602,6 +614,14 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         '<img\n  src="a.png">\n',
         # A fence in a blockquote.
         "> ```\n> <b\n> ```\n",
+        # A fence on a list marker.
+        "- ```\n  <b\n  ```\n",
+        # An empty item and a blank line end the list: the fence after it runs to the end.
+        "-\n\n\t```\n<\n",
+        # Not a bare URL: no domain after //.
+        "see http://> z\n",
+        # A deeper "> " inside a fenced block is code.
+        "```\n> ```\n<b\n```\n",
         # Link reference definitions: a target in <> is no tag.
         "[x]: <a b>\r\n",
         "[x]: <a b>\n",
