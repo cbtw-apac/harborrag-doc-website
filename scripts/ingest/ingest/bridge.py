@@ -4,7 +4,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from ingest.frontmatter import FENCE_RE, H1_RE
+from ingest.fences import in_code_block
+from ingest.frontmatter import H1_RE
 from ingest.models import Doc
 from ingest.toc import doc_id
 
@@ -152,16 +153,11 @@ def prepend_facts(body: str, facts: PackageFacts) -> str:
     ``"# demo\\n\\nIntro.\\n"`` -> ``"# demo\\n\\n<table>\\nIntro.\\n"``
     """
     lines = body.splitlines(keepends=True)
-    in_fence = False
     head = ""
     tail = ""
 
-    for index, line in enumerate(lines):
-        if FENCE_RE.match(line):
-            in_fence = not in_fence
-            continue
-
-        if in_fence:
+    for index, (line, in_code) in enumerate(zip(lines, in_code_block(lines), strict=True)):
+        if in_code:
             continue
 
         heading = H1_RE.match(line)

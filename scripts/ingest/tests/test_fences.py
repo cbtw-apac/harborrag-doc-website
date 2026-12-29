@@ -1,4 +1,4 @@
-from ingest.fences import in_code_block
+from ingest.fences import INSIDE, OPENING, OUTSIDE, fence_kinds, in_code_block
 
 
 def test_in_code_block_simple_and_unclosed():
@@ -18,3 +18,21 @@ def test_in_code_block_closing_fence_must_be_bare_and_long_enough():
 
 def test_in_code_block_inline_triple_backticks_is_prose():
     assert in_code_block(["```code``` in prose", "y"]) == [False, False]
+
+
+def test_in_code_block_indented_fence_in_a_list_item():
+    lines = ["- a", "", "    ```sh", "    <b>", "    ```", "- c"]
+
+    assert in_code_block(lines) == [False, False, True, True, True, False]
+
+
+def test_fence_kinds_marks_opening_fences():
+    lines = ["```", "x", "```", "```", "y", "```", "z"]
+
+    assert fence_kinds(lines) == [OPENING, INSIDE, INSIDE, OPENING, INSIDE, INSIDE, OUTSIDE]
+
+
+def test_in_code_block_fence_in_a_blockquote_ends_with_it():
+    lines = ["> ```", "> <b", "> ```", "> ```", "> x", "", "<b"]
+
+    assert in_code_block(lines) == [True, True, True, True, True, False, False]
