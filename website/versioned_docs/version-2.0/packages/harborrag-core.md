@@ -10,7 +10,7 @@ source_path: packages/harborrag-core/README.md
 | | |
 | --- | --- |
 | Package | `harborrag-core` |
-| Version | `2.0.0` |
+| Version | `2.0.1` |
 | Description | Core contracts, domain, ports, execution, observability, and security for HarborRAG. |
 | PyPI | [harborrag-core](https://pypi.org/project/harborrag-core/) |
 
@@ -42,7 +42,7 @@ The package root exports the most used contracts:
 | --- | --- |
 | Documents | `Document`, `DocumentElement`, `DocumentProvenance`, `DocumentRelation`, `RawDocument`, `SourceRecord` |
 | Retrieval | `RetrievalQuery`, `RetrievalResult` |
-| Errors | `HarborError`, the base of every HarborRAG exception |
+| Errors | `HarborError`, the base of the shared errors in `contracts.errors`; storage, connector and runtime errors have their own bases |
 | Security | `URLPolicy`, `URLPolicyError`, `redact_secrets`, `redact_mapping` |
 
 Deeper contracts stay in submodules:
