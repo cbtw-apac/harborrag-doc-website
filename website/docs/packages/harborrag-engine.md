@@ -9,7 +9,7 @@ source_path: packages/harborrag-engine/README.md
 | | |
 | --- | --- |
 | Package | `harborrag-engine` |
-| Version | `2.0.0` |
+| Version | `2.0.1` |
 | Description | Ingestion and retrieval orchestration for HarborRAG. |
 | PyPI | [harborrag-engine](https://pypi.org/project/harborrag-engine/) |
 

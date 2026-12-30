@@ -10,7 +10,7 @@ source_path: packages/harborrag-adapters/README.md
 | | |
 | --- | --- |
 | Package | `harborrag-adapters` |
-| Version | `2.0.0` |
+| Version | `2.0.1` |
 | Description | Provider adapters for HarborRAG. |
 | PyPI | [harborrag-adapters](https://pypi.org/project/harborrag-adapters/) |
 
@@ -197,9 +197,10 @@ Run this package's tests from the repository root:
 uv run pytest packages/harborrag-adapters/tests
 ```
 
-The [adapter test index](https://github.com/cbtw-apac/HarborRAG/blob/main/packages/harborrag-adapters/tests/README.md)
-lists every test folder and the package-wide coverage gate, and
-[Repository smoke checks](https://github.com/cbtw-apac/HarborRAG/blob/main/packages/harborrag-adapters/tests/repositories/smoke/README.md)
+The [adapter test
+index](https://github.com/cbtw-apac/HarborRAG/blob/main/packages/harborrag-adapters/tests/README.md)
+lists every test folder and the workspace-wide coverage gate, and [Repository smoke
+checks](https://github.com/cbtw-apac/HarborRAG/blob/main/packages/harborrag-adapters/tests/repositories/smoke/README.md)
 run against live Qdrant and FalkorDB services.
 
 ## License

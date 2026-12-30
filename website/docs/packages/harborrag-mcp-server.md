@@ -9,7 +9,7 @@ source_path: packages/harborrag-mcp-server/README.md
 | | |
 | --- | --- |
 | Package | `harborrag-mcp-server` |
-| Version | `2.0.0` |
+| Version | `2.0.1` |
 | Description | MCP facade and audited tools for HarborRAG. |
 | PyPI | [harborrag-mcp-server](https://pypi.org/project/harborrag-mcp-server/) |
 

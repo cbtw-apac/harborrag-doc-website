@@ -216,6 +216,11 @@ export default {
           "items": [
             {
               "type": "doc",
+              "id": "users/upgrading/2.0.1",
+              "label": "Upgrade to 2.0.1"
+            },
+            {
+              "type": "doc",
               "id": "users/upgrading/2.0.0",
               "label": "Upgrade to 2.0.0"
             },
@@ -293,9 +298,19 @@ export default {
           "label": "Testing"
         },
         {
-          "type": "doc",
-          "id": "developers/deployment/README",
-          "label": "Deployment"
+          "type": "category",
+          "label": "Deployment",
+          "link": {
+            "type": "doc",
+            "id": "developers/deployment/README"
+          },
+          "items": [
+            {
+              "type": "doc",
+              "id": "developers/deployment/observability-runbooks",
+              "label": "Observability runbooks"
+            }
+          ]
         },
         {
           "type": "doc",

@@ -62,7 +62,7 @@ document titles below it so you can check where the instructions came from.
 | Fix a setup or indexing problem | [Troubleshooting](../users/troubleshooting/README.md) |
 | Run or upgrade a deployment | [Deployment](../developers/deployment/README.md) · [Upgrading](../users/upgrading/README.md) |
 
-This README describes HarborRAG 2.0.0.
+This README describes HarborRAG 2.0.1.
 See the [release notes](changelog.md) for changes included in your version.
 
 ## Contributing and support
