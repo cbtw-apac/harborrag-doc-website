@@ -1,3 +1,5 @@
+import pytest
+
 from ingest.fences import INSIDE, OPENING, OUTSIDE, fence_kinds, in_code_block
 
 
@@ -54,3 +56,23 @@ def test_in_code_block_fence_on_a_list_marker_ends_at_a_blockquote():
     lines = ["- ```", "> \t<"]
 
     assert in_code_block(lines) == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        # Text goes on: "2024." cannot interrupt a paragraph, so there is no fence.
+        (["Text", "2024. ```js", "      x"], [False, False, False]),
+        (["> Text", "> 2024. ~~~"], [False, False]),
+        (["1. a", "", "Text", "2. ```"], [False, False, False, False]),
+        # An item: numbered 1, after a blank or a heading, in a list, or leaving a blockquote.
+        (["Text", "1. ```js", "   x"], [False, True, True]),
+        (["Text", "", "2024. ```js"], [False, False, True]),
+        (["# Steps", "2. ```js"], [False, True]),
+        (["1. a", "2. ```js", "   x"], [False, True, True]),
+        (["1. a", "", "   b", "2. ```js"], [False, False, False, True]),
+        (["> Text", "2. ```js"], [False, True]),
+    ],
+)
+def test_in_code_block_fence_on_a_numbered_item(lines, expected):
+    assert in_code_block(lines) == expected

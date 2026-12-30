@@ -77,10 +77,10 @@ TAG_START_RE = re.compile(r"<(?=[A-Za-z/!])")
 BACKSLASH_ESCAPE_RE = re.compile(r"\\[!-/:-@\[-`{-~]")
 #: Void elements ``self_close_void_tags`` rewrites to ``<x />`` before MDX (see ``VOID_TAG_RE``).
 VOID_TAGS = frozenset({"img", "br", "hr", "source", "input"})
-#: Blockquote and list markers in front of a line's content: ``> ``, ``- ``, ``1. ``.
 #: The list markers opening a line (after any ``>``): ``- `` in ``- # Title``.
-LIST_MARKERS_RE = re.compile(r"^(?:(?:[-*+]|\d+[.)])[ \t]+)*+")
-BLOCK_PREFIX_RE = re.compile(r"^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d+[.)])[ \t]+)*")
+LIST_MARKERS_RE = re.compile(r"^(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*+")
+#: Blockquote and list markers in front of a line's content: ``> ``, ``- ``, ``1. ``.
+BLOCK_PREFIX_RE = re.compile(r"^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*")
 #: Whitespace for block structure: CommonMark counts spaces and tabs (and the line ending),
 #: not NBSP or U+2028, which are text: ``str.strip()`` would drop them too.
 MD_WHITESPACE = " \t\r\n"
@@ -171,16 +171,18 @@ def _close_split_void_tags(body: str) -> str:
     ``self_close_void_tags`` does on one line, except in code or across a blank line."""
     lines = _split_lines(body)
     blanked, fenced = _blank_fences(lines)
-    code = _mask_code_spans("".join(blanked))
+    # Code and escapes (``\\<img``) masked: neither starts a tag.
+    prose = BACKSLASH_ESCAPE_RE.sub(_mask_text, _mask_code_spans("".join(blanked)))
     line_starts = list(itertools.accumulate((len(line) for line in lines), initial=0))
 
     def _sub(match: re.Match[str]) -> str:
-        line = bisect_right(line_starts, match.start()) - 1
+        first = bisect_right(line_starts, match.start()) - 1
+        last = bisect_right(line_starts, match.end() - 1) - 1
         if (
             "\n" not in match[0]
             or BLANK_LINE_RE.search(match[0])
-            or fenced[line]
-            or code[match.start()] == TEXT_MASK
+            or any(fenced[first : last + 1])
+            or prose[match.start()] != "<"
             or _changes_container(match[0])
         ):
             return match[0]

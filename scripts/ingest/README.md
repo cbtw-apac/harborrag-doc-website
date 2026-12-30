@@ -94,7 +94,8 @@ Everything else in the checkout is treated as internal and never reaches the sit
    unclosed backtick in one list item or an admonition title does not hide a tag in the next
    line). An escaped backtick (`` \` ``) opens none. A tab after a list marker runs to the next
    tab stop (`-<TAB>x` puts the content at column 4), and an item numbered other than `1`
-   can't interrupt a paragraph outside a list (`2024. It …` after a line of text is text).
+   can't interrupt a paragraph outside a list (`2024. It …` after a line of text is text, and
+   so is `` 2024. ```js ``).
 
    Known gaps, all stricter than the build (ingest fails, the site would build): a JSX fragment
    `<>…</>`; a blockquote inside a list item (`- > <div>`); an empty `*` item right before a
@@ -117,7 +118,8 @@ Everything else in the checkout is treated as internal and never reaches the sit
 8. **MDX rewrite** (`mdx.mdx_sanitize`): rewrite what MDX rejects but can be fixed: autolinks
    `<https://…>`, unclosed void tags (also with `>` in a quoted value, or split over lines:
    `<img` / `  src="a.png">`), one-line `<!-- -->` comments. Inline code is left as is, found
-   as the check finds it.
+   as the check finds it, except in code that crosses lines: there these are rewritten too
+   (MDX fails on `<!--` or `<https://` starting a line), so the code shows the rewritten text.
 9. **frontmatter** (`frontmatter.py`): move the H1 into `title`, take the first prose paragraph as
    `description`, and add `custom_edit_url` and `source_path`. No per-sync values (sha, position)
    go into pages, so a new upstream commit with the same docs produces no diff.

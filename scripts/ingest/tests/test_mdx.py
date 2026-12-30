@@ -82,6 +82,25 @@ def test_mdx_sanitize_finds_code_spans_like_the_check(body, expected):
     assert mdx_sanitize(_doc(body)).body == expected
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "\\<img x\n```sh\na > b\n```\n",  # an escaped "<" starts no tag
+        "\\<img x\nb > c\n",
+        "<img\n```sh\na > b\n```\n",  # a fence between "<img" and ">"
+    ],
+)
+def test_mdx_sanitize_closes_no_void_tag_across_text_or_a_fence(body):
+    assert mdx_sanitize(_doc(body)).body == body
+
+
+def test_mdx_sanitize_is_fast_on_long_documents():
+    body = "see `a` <br> `b\nc` <br>\n<img\n src='a'>\n\n" * 4000
+    start = time.perf_counter()
+    mdx_sanitize(_doc(body))
+    assert time.perf_counter() - start < 2.0
+
+
 def test_mdx_sanitize_skips_fenced_blocks():
     doc = _doc("See <https://a>\n\n```html\n<img src='x'>\n```\n")
 
@@ -256,6 +275,17 @@ def test_mdx_sanitize_skips_fenced_blocks():
             ["README.md:1: unclosed '<b>' in paragraph", "README.md:3: unexpected '</b>' in prose"],
         ),
         ("- ::e\n<\n=\n", ["README.md:2: unexpected '<' in prose"]),
+        # Spaces or a CRLF after a directive: still one.
+        (
+            "a <b>\n:::note \n</b>\n:::\n",
+            ["README.md:1: unclosed '<b>' in paragraph", "README.md:3: unexpected '</b>' in prose"],
+        ),
+        (
+            "a <b>\r\n::e \r\n</b>\r\n",
+            ["README.md:1: unclosed '<b>' in paragraph", "README.md:3: unexpected '</b>' in prose"],
+        ),
+        # "2024." after text starts no list, so "```js" is no fence.
+        ("Text\n2024. ```js\n      x <b\n", ["README.md:3: unexpected '<' in prose"]),
         # Leaving a blockquote, any number starts a list: the code span ends.
         ("><summary>s</summary>\n4. `<\n4. `\n", ["README.md:2: unexpected '<' in prose"]),
         # A fence on a list marker ends with its item.
@@ -610,6 +640,12 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         "Text\n2024. It `a\n2. <b> x`\n",
         # ``:::note Title`` is a line of text on this site (future.v4), not an admonition.
         ":::note `a\n<b> c` d\n:::\n",
+        # A link definition in a list item or a blockquote, or with its title on the next line.
+        "- [x]: <a b>\n",
+        "> [x]: <a b>\n",
+        '[x]: <a b>\n"t"\n',
+        # A list marker has at most 9 digits: this is text, not a heading in an item.
+        "1234567890. # a <\nb\n",
         # Web URLs Docusaurus parses.
         "see https://x.y:8080/a and [b](https://u@x.y/p)\n",
         "[a](http:///x) and <https:///x>\n",
