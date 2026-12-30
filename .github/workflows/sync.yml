@@ -303,19 +303,57 @@ jobs:
                 elif any(.timelineItems.nodes[]; .actor.__typename == "User") then "false"
                 else "true" end')
           echo "enable=$ENABLE" >> "$GITHUB_OUTPUT"
-      # continue-on-error: GitHub refuses to enable auto-merge on a PR that can already merge ("clean status").
-      - if: steps.automerge.outputs.enable == 'true'
+      # GitHub refuses to enable auto-merge on a PR that can already merge ("clean status"). The next
+      # step then merges it, and fails the run if the PR can't merge.
+      - name: Enable auto-merge
+        id: enable-automerge
+        if: steps.automerge.outputs.enable == 'true'
         continue-on-error: true
         uses: peter-evans/enable-pull-request-automerge@a660677d5469627102a1c1e11409dd063606628d # v3.0.0
         with:
           token: ${{ steps.sync-token.outputs.token }}
           pull-request-number: ${{ steps.pr.outputs.pull-request-number }}
           merge-method: squash
+      - name: Merge the sync PR if it can already merge
+        id: merge-now
+        if: steps.enable-automerge.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ steps.sync-token.outputs.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
+          HEAD_SHA: ${{ steps.pr.outputs.pull-request-head-sha }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "Sync PR #$PR_NUMBER not merged: $1" > "$RUNNER_TEMP/fail-reason"
+            echo "::error::sync PR #$PR_NUMBER not merged: $1"
+            exit 1
+          }
+          # GitHub works the merge state out in the background: it can be UNKNOWN for a few seconds.
+          for _ in 1 2 3; do
+            STATE=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json mergeStateStatus \
+              --jq .mergeStateStatus || echo UNKNOWN)
+            if [ "$STATE" != UNKNOWN ]; then break; fi
+            sleep 5
+          done
+          case "$STATE" in
+            # What branch protection asks for is there and no check failed. Nothing else would merge the
+            # PR (auto-merge is off), so merge it here, if no commit was pushed since.
+            CLEAN | HAS_HOOKS)
+              gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$HEAD_SHA" \
+                || fail "it can merge ($STATE) but the merge failed, see the step log"
+              echo "merged=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::sync PR #$PR_NUMBER could already merge ($STATE): merged it"
+              ;;
+            UNSTABLE) fail "a check that is not required failed or is still running, see the checks on the PR" ;;
+            *) fail "auto-merge could not be enabled (merge state: $STATE), see the Enable auto-merge step log" ;;
+          esac
       # Approve whenever the sync PR exists and has no current approval, not only on the run that
       # created it, so a failed token mint or review call is retried by the next run.
       - name: Check whether the sync PR needs approval
         id: review
-        if: steps.pr.outputs.pull-request-number != '' && steps.pr.outputs.pull-request-operation != 'closed'
+        if: >-
+          steps.pr.outputs.pull-request-number != '' && steps.pr.outputs.pull-request-operation != 'closed'
+          && steps.merge-now.outputs.merged != 'true'
         env:
           GH_TOKEN: ${{ steps.sync-token.outputs.token }}
           PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}

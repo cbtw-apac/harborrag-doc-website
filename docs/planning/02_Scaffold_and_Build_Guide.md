@@ -486,11 +486,19 @@ jobs:
                 elif any(.timelineItems.nodes[]; .actor.__typename == "User") then "false"
                 else "true" end')
           echo "enable=$ENABLE" >> "$GITHUB_OUTPUT"
-      # continue-on-error: GitHub refuses to enable auto-merge on a PR that can already merge ("clean status").
-      - if: steps.automerge.outputs.enable == 'true'
+      # GitHub refuses to enable auto-merge on a PR that can already merge ("clean status"). The next
+      # step then merges it, and fails the run if the PR can't merge.
+      - name: Enable auto-merge
+        id: enable-automerge
+        if: steps.automerge.outputs.enable == 'true'
         continue-on-error: true
         uses: peter-evans/enable-pull-request-automerge@<sha>
         with: { token: ${{ steps.sync-token.outputs.token }}, pull-request-number: ${{ steps.pr.outputs.pull-request-number }}, merge-method: squash }
+      - name: Merge the sync PR if it can already merge
+        id: merge-now
+        if: steps.enable-automerge.outcome == 'failure'
+        # reads mergeStateStatus: CLEAN / HAS_HOOKS -> gh pr merge --squash --match-head-commit;
+        # anything else, or a failed merge -> the run fails and Teams gets the reason (see sync.yml)
       # Branch protection needs one approval and GitHub forbids self-approval, so the approver must be a
       # DIFFERENT identity from the docs-sync App: a second GitHub App. This also avoids widening GITHUB_TOKEN
       # (which would need the org-level "Allow GitHub Actions to create and approve pull requests").
@@ -498,7 +506,7 @@ jobs:
       # token mint or review call is retried by the next run; a stale-dismissed review counts as none.
       - name: Check whether the sync PR needs approval
         id: review
-        if: steps.pr.outputs.pull-request-number != '' && steps.pr.outputs.pull-request-operation != 'closed'
+        if: steps.pr.outputs.pull-request-number != '' && steps.pr.outputs.pull-request-operation != 'closed' && steps.merge-now.outputs.merged != 'true'
         env:
           GH_TOKEN: ${{ steps.sync-token.outputs.token }}
           PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
