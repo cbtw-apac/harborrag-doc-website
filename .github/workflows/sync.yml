@@ -303,14 +303,37 @@ jobs:
                 elif any(.timelineItems.nodes[]; .actor.__typename == "User") then "false"
                 else "true" end')
           echo "enable=$ENABLE" >> "$GITHUB_OUTPUT"
-      # continue-on-error: GitHub refuses to enable auto-merge on a PR that can already merge ("clean status").
-      - if: steps.automerge.outputs.enable == 'true'
+      # GitHub refuses to enable auto-merge on a PR that can already merge ("clean status"). That
+      # failure is expected; the next step checks for it, and fails the run on any other one.
+      - name: Enable auto-merge
+        id: enable-automerge
+        if: steps.automerge.outputs.enable == 'true'
         continue-on-error: true
         uses: peter-evans/enable-pull-request-automerge@a660677d5469627102a1c1e11409dd063606628d # v3.0.0
         with:
           token: ${{ steps.sync-token.outputs.token }}
           pull-request-number: ${{ steps.pr.outputs.pull-request-number }}
           merge-method: squash
+      - name: Check why auto-merge could not be enabled
+        if: steps.enable-automerge.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ steps.sync-token.outputs.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
+        run: |
+          set -euo pipefail
+          # CLEAN (also HAS_HOOKS, UNSTABLE): the PR can already merge, so auto-merge is refused.
+          STATE=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json mergeStateStatus \
+            --jq .mergeStateStatus || echo UNKNOWN)
+          case "$STATE" in
+            CLEAN | HAS_HOOKS | UNSTABLE)
+              echo "::notice::sync PR #$PR_NUMBER can already merge ($STATE): auto-merge not needed"
+              ;;
+            *)
+              echo "Could not enable auto-merge on sync PR #$PR_NUMBER (merge state: $STATE): see the Enable auto-merge step log" > "$RUNNER_TEMP/fail-reason"
+              echo "::error::could not enable auto-merge on sync PR #$PR_NUMBER (merge state: $STATE)"
+              exit 1
+              ;;
+          esac
       # Approve whenever the sync PR exists and has no current approval, not only on the run that
       # created it, so a failed token mint or review call is retried by the next run.
       - name: Check whether the sync PR needs approval
