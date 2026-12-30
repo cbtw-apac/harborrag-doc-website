@@ -21,8 +21,11 @@ VOID_TAG_RE = re.compile(
     r"(?P<attrs>(?:\"[^\"]*+\"|'[^']*+'|[^<>\"'])*?)(?P<space>\s*)(?<!/)>",
     re.IGNORECASE,
 )
-#: A web URL and its authority (host, port, user), as ``_bad_url`` reads it.
-WEB_URL_RE = re.compile(r"(?:https?://|www\.)(?P<authority>[^/?#\\]*)", re.IGNORECASE)
+#: A web URL and its authority (host, port, user), as ``_bad_url`` reads it. Slashes after
+#: ``http://`` are skipped, as ``new URL()`` does (``http:///x`` has host ``x``).
+WEB_URL_RE = re.compile(
+    r"(?:(?P<scheme>https?://)[/\\]*|www\.)(?P<authority>[^/?#\\]*)", re.IGNORECASE
+)
 #: A bare URL GFM makes a link of: a domain character first (``http://>`` is no link).
 LITERAL_DOMAIN_RE = re.compile(r"(?:https?://|www\.)[A-Za-z0-9]", re.IGNORECASE)
 #: What a URL host can't hold (WHATWG "forbidden domain code points"), once ``%`` decoded.
@@ -982,10 +985,10 @@ def _link_destination(text: str, link: _Link) -> str:
 def _bad_url(url: str) -> bool:
     """Whether ``new URL(url)`` (as Docusaurus calls it on links) throws, for the common cases.
 
-    Only web URLs (``http(s)://``, ``www.``) are checked, and only their host and port: a
-    character a host can't hold (``https://x.y>``, ``https://a|b``), a bad ``%`` escape, a
-    port that isn't a number up to 65535. IPv6 hosts, numeric IPv4 ranges and punycode are
-    not checked.
+    Only web URLs (``http(s)://``, ``www.``) are checked, and only their host and port: no
+    host (``https://``, ``https://?q``), a character a host can't hold (``https://x.y>``,
+    ``https://a|b``), a bad ``%`` escape, a port that isn't a number up to 65535. IPv6 hosts,
+    numeric IPv4 ranges and punycode are not checked.
     """
     match = WEB_URL_RE.match(url)
     if not match:
@@ -994,6 +997,8 @@ def _bad_url(url: str) -> bool:
     if authority.startswith("["):
         return False
     host, _, port = authority.partition(":")
+    if match["scheme"] and not host:
+        return True
     if port and not re.fullmatch(r"[0-9]+", port):  # ASCII digits only ("²" is a digit too)
         return True
     if len(port.lstrip("0")) > 5 or int(port or 0) > 65535:  # no int() of a huge number

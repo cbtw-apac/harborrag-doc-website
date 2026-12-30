@@ -75,9 +75,10 @@ Everything else in the checkout is treated as internal and never reaches the sit
      URL (`https://x/a*b`) are not emphasis. A link's target is never a tag
      (`[a](a<b>)` links to `a<b>`, `[x]: <a b>` defines a link to `a b`);
    - a web URL Docusaurus can't parse (it runs `new URL()` on every link and fails the build):
-     a bare URL, a link target or an autolink whose host holds a character a host can't
-     (`https://x.y>`, `https://a|b`), a bad `%` escape, or a port that isn't a number up to
-     65535 (`https://x.y:99999`). IPv6 hosts, IPv4 number ranges and punycode are not checked.
+     a bare URL, a link target or an autolink with no host (`https://`, `https://?q`), a host
+     holding a character a host can't (`https://x.y>`, `https://a|b`), a bad `%` escape, or a
+     port that isn't a number up to 65535 (`https://x.y:99999`). IPv6 hosts, IPv4 number
+     ranges and punycode are not checked.
 
    A paragraph ends at a blank line (spaces and tabs only, also a lone `>`), a tag-only line,
    a line holding exactly one comment, a bullet or an item numbered `1` (any number inside a
@@ -97,7 +98,8 @@ Everything else in the checkout is treated as internal and never reaches the sit
 
    Known gaps, all stricter than the build (ingest fails, the site would build): a JSX fragment
    `<>…</>`; a blockquote inside a list item (`- > <div>`); an empty `*` item right before a
-   link definition; a void tag split right after its name (`<br` / `>`). One gap the other
+   link definition; a void tag split right after its name (`<br` / `>`); a bad URL in a link
+   definition (`[r]: https://a|b`), which Docusaurus does not parse. One gap the other
    way (the build fails, ingest passes): a fence inside a list item, opened on its own line,
    is not ended by the end of the item, so an unclosed fence there hides what follows. Source
    front matter is not supported: ingest writes its own, and a `---` block in the source stays

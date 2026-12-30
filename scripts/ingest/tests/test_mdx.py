@@ -245,6 +245,9 @@ def test_mdx_sanitize_skips_fenced_blocks():
             ["README.md:1: URL Docusaurus cannot parse: 'https://x.y:99999'"],
         ),
         ("<https://x|y>\n", ["README.md:1: URL Docusaurus cannot parse: 'https://x|y'"]),
+        # No host (extra slashes are skipped: ``http:///x`` has host ``x``).
+        ("[a](https://)\n", ["README.md:1: URL Docusaurus cannot parse: 'https://'"]),
+        ("<https://u@>\n", ["README.md:1: URL Docusaurus cannot parse: 'https://u@'"]),
         # A fence left open in a blockquote ends with it.
         ("> ```\n> x\n\n<b\n", ["README.md:4: unexpected '<' in prose"]),
         # A leaf directive (``::name``) is a block: the paragraph before it ends.
@@ -609,6 +612,7 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         ":::note `a\n<b> c` d\n:::\n",
         # Web URLs Docusaurus parses.
         "see https://x.y:8080/a and [b](https://u@x.y/p)\n",
+        "[a](http:///x) and <https:///x>\n",
         # Void tags the sanitizer closes: a quoted ">", or a tag over lines.
         '<img alt="a>b" src="x.png">\n',
         '<img\n  src="a.png">\n',
