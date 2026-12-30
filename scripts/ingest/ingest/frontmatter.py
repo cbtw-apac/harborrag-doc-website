@@ -5,14 +5,12 @@ from pathlib import PurePosixPath
 
 import yaml
 
+from ingest.fences import in_code_block
 from ingest.models import Doc
 
 EDIT_URL_BASE = "https://github.com/cbtw-apac/HarborRAG/edit/main/"
 DESCRIPTION_MAX = 160
 H1_RE = re.compile(r"^#\s+(?P<title>.+?)(?:\s+#+)?\s*$")
-#: Opening/closing code fence. A backtick fence's info string cannot contain a backtick
-#: (CommonMark), so a line starting with an inline span like ```` ```python ```` is prose.
-FENCE_RE = re.compile(r"^\s*(?:`{3,}(?!.*`)|~{3,})")
 ORDERED_ITEM_RE = re.compile(r"^\d+\.\s")
 #: Paragraphs starting with one of these are not prose
 NON_PROSE_PREFIXES = (
@@ -84,14 +82,9 @@ def extract_title(body: str, *, source_path: PurePosixPath) -> tuple[str, str]:
     No H1 -> ``(fallback_title(source_path), body)`` with the body unchanged.
     """
     lines = body.splitlines(keepends=True)
-    in_fence = False
 
-    for index, line in enumerate(lines):
-        if FENCE_RE.match(line):
-            in_fence = not in_fence
-            continue
-
-        if in_fence:
+    for index, (line, in_code) in enumerate(zip(lines, in_code_block(lines), strict=True)):
+        if in_code:
             continue
 
         heading = H1_RE.match(line)
@@ -114,14 +107,10 @@ def _paragraphs(body: str) -> list[str]:
     """Split ``body`` into blank-line separated paragraphs, dropping fenced code blocks."""
     paragraphs: list[str] = []
     current: list[str] = []
-    in_fence = False
+    lines = body.splitlines()
 
-    for line in body.splitlines():
-        is_fence = FENCE_RE.match(line) is not None
-        if is_fence:
-            in_fence = not in_fence
-
-        if is_fence or in_fence or line.strip() == "":
+    for line, in_code in zip(lines, in_code_block(lines), strict=True):
+        if in_code or line.strip() == "":
             if current:
                 paragraphs.append("\n".join(current))
                 current = []

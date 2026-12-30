@@ -59,6 +59,48 @@ def test_mdx_safe_line_skips_inline_code():
     assert mdx_safe_line(line) == "Use `<https://x>` or [https://y](https://y)"
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        # An escaped backtick opens no code span: the comment is prose.
+        ("\\` <!-- c --> ``\n", "\\` {/* c */} ``\n"),
+        # The first "`" closes the span from line 1, so the autolink is prose.
+        ("`a\nx` <https://a.b> `y\n", "`a\nx` [https://a.b](https://a.b) `y\n"),
+        # Void tags: a quoted ">", a tag over lines (its line break kept), not in code or
+        # across a blank line.
+        ('<img alt="a>b">\n', '<img alt="a>b" />\n'),
+        ('<img\n  src="a.png">\n', '<img\n  src="a.png" />\n'),
+        ('`<img\nsrc="a">`\n', '`<img\nsrc="a">`\n'),
+        ('<img\n\nsrc="a">\n', '<img\n\nsrc="a">\n'),
+        # A tag "closed" by a blockquote marker on the next line is left as is.
+        ("<img\n> x\n", "<img\n> x\n"),
+        # Code on one line is kept; code across lines is rewritten like prose.
+        ("`a <https://x>` and `b\n<br> c`\n", "`a <https://x>` and `b\n<br /> c`\n"),
+    ],
+)
+def test_mdx_sanitize_finds_code_spans_like_the_check(body, expected):
+    assert mdx_sanitize(_doc(body)).body == expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "\\<img x\n```sh\na > b\n```\n",  # an escaped "<" starts no tag
+        "\\<img x\nb > c\n",
+        "<img\n```sh\na > b\n```\n",  # a fence between "<img" and ">"
+    ],
+)
+def test_mdx_sanitize_closes_no_void_tag_across_text_or_a_fence(body):
+    assert mdx_sanitize(_doc(body)).body == body
+
+
+def test_mdx_sanitize_is_fast_on_long_documents():
+    body = "see `a` <br> `b\nc` <br>\n<img\n src='a'>\n\n" * 4000
+    start = time.perf_counter()
+    mdx_sanitize(_doc(body))
+    assert time.perf_counter() - start < 2.0
+
+
 def test_mdx_sanitize_skips_fenced_blocks():
     doc = _doc("See <https://a>\n\n```html\n<img src='x'>\n```\n")
 
@@ -184,6 +226,81 @@ def test_mdx_sanitize_skips_fenced_blocks():
         ("> a `b\n>> c <span>`\n", ["README.md:2: unclosed '<span>' in paragraph"]),
         ("a `b\n---\nc <span>`\n", ["README.md:3: unclosed '<span>' in paragraph"]),
         ("a `b\n<div>\nc`\n", ["README.md:2: unclosed '<div>' block"]),
+        # Not a link reference definition (text after the target): ``<a b>`` is a tag.
+        ("[x]: <a b> junk\n", ["README.md:1: unclosed '<a>' in paragraph"]),
+        # The target of a definition is not a tag, so it closes nothing.
+        ("[x]: <a b>\n![i](a*.png) </a>\n", ["README.md:2: unexpected '</a>' in prose"]),
+        # ``=====`` leaving the blockquote is lazy text: the code span runs on past it.
+        ("> `a ` `\n=====\n[`<x>`](y)\n", ["README.md:3: unclosed '<x>' in paragraph"]),
+        # An autolink holds no "<".
+        (
+            "see <https://x<b>y> z\n",
+            ["README.md:1: unclosed '<b>' in paragraph", "README.md:1: unexpected '<' in prose"],
+        ),
+        # A line without ">" (blank or not) ends the blockquote: a new one opens after it.
+        ("> <div>\n\n> </div>\n", ["README.md:1: unclosed '<div>' block"]),
+        ("> <div>\nx\n> </div>\n", ["README.md:1: unclosed '<div>' block"]),
+        # A fence closes only with the same character: ``~~~`` is code in a ``` block.
+        ("```\n~~~\n```\nx <b\n", ["README.md:4: unexpected '<' in prose"]),
+        ("[x]: <a b>\r\n</a>\r\n", ["README.md:2: unexpected '</a>' in prose"]),
+        # A bare URL ends before trailing "]" and "*": this "*" closes the emphasis.
+        ("*x <b>https://x/*]</b>\n", ["README.md:1: '<b>' crosses emphasis ('*' or '_')"]),
+        # A code span opened in an admonition title ends with its line.
+        (":::note[`a]\n<b> c` d\n:::\n", ["README.md:2: unclosed '<b>' in paragraph"]),
+        # A heading id is an expression: the site sets future.v4, so Docusaurus doesn't escape it.
+        ("## Title {#custom-id}\n", ["README.md:1: stray '{' in prose"]),
+        # ``=====`` with no paragraph above is text, so no definition can follow it.
+        ("=====\n[x]: <a b>\n", ["README.md:2: unclosed '<a>' in paragraph"]),
+        # A closing # sequence is not content: the heading ends with "<".
+        ("# a < #\n", ["README.md:1: unexpected '<' in prose"]),
+        # A heading in a list item is one line too.
+        ("- # a <\nb\n", ["README.md:1: unexpected '<' in prose"]),
+        # A comment on a tag-only line keeps it a block: the code span ends before it.
+        ("a `b\n<br> <!-- c -->\nq <x ` z\n", ["README.md:3: unexpected '<' in prose"]),
+        # Link URLs Docusaurus cannot parse (``new URL()``): bare, in a link, in an autolink.
+        ("see https://x.y> z\n", ["README.md:1: URL Docusaurus cannot parse: 'https://x.y>'"]),
+        (
+            "[a](https://x.y:99999)\n",
+            ["README.md:1: URL Docusaurus cannot parse: 'https://x.y:99999'"],
+        ),
+        ("<https://x|y>\n", ["README.md:1: URL Docusaurus cannot parse: 'https://x|y'"]),
+        # No host (extra slashes are skipped: ``http:///x`` has host ``x``).
+        ("[a](https://)\n", ["README.md:1: URL Docusaurus cannot parse: 'https://'"]),
+        ("<https://u@>\n", ["README.md:1: URL Docusaurus cannot parse: 'https://u@'"]),
+        # A fence left open in a blockquote ends with it.
+        ("> ```\n> x\n\n<b\n", ["README.md:4: unexpected '<' in prose"]),
+        # A leaf directive (``::name``) is a block: the paragraph before it ends.
+        (
+            "a <b>\n::e\n</b>\n",
+            ["README.md:1: unclosed '<b>' in paragraph", "README.md:3: unexpected '</b>' in prose"],
+        ),
+        ("- ::e\n<\n=\n", ["README.md:2: unexpected '<' in prose"]),
+        # Spaces or a CRLF after a directive: still one.
+        (
+            "a <b>\n:::note \n</b>\n:::\n",
+            ["README.md:1: unclosed '<b>' in paragraph", "README.md:3: unexpected '</b>' in prose"],
+        ),
+        (
+            "a <b>\r\n::e \r\n</b>\r\n",
+            ["README.md:1: unclosed '<b>' in paragraph", "README.md:3: unexpected '</b>' in prose"],
+        ),
+        # "2024." after text starts no list, so "```js" is no fence.
+        ("Text\n2024. ```js\n      x <b\n", ["README.md:3: unexpected '<' in prose"]),
+        # Leaving a blockquote, any number starts a list: the code span ends.
+        ("><summary>s</summary>\n4. `<\n4. `\n", ["README.md:2: unexpected '<' in prose"]),
+        # A fence on a list marker ends with its item.
+        ("- ```\nx <b\n", ["README.md:2: unexpected '<' in prose"]),
+        # A tag-only line closes in the same list item, not a sibling or a nested one.
+        ("- <b>\n- </b>\n", ["README.md:1: unclosed '<b>' block"]),
+        ("- <b>\n-\n  </b>\n", ["README.md:1: unclosed '<b>' block"]),
+        ("- a\n  - <b>\n  </b>\n", ["README.md:2: unclosed '<b>' block"]),
+        ("1. <b>\n2. </b>\n", ["README.md:1: unclosed '<b>' block"]),
+        ("- <b>\n  x\n- y\n  </b>\n", ["README.md:1: unclosed '<b>' block"]),
+        # An escaped backtick opens no code span.
+        ("\\` <=\n`code`\n", ["README.md:1: unexpected '<' in prose"]),
+        ("\\`\n<b> |\n`code`\n", ["README.md:2: unclosed '<b>' in paragraph"]),
+        # An unclosed comment starting a line ends the paragraph, and the code span.
+        ("`a\n<!-- `\n", ["README.md:2: unclosed HTML comment"]),
         ("`a\n<b y\nc`\n", ["README.md:2: unexpected '<' in prose"]),
         ("`a\n<5 b`\n", ["README.md:2: unexpected '<' in prose"]),
         ("x `a\n<-> y` z\n", ["README.md:2: unexpected '<' in prose"]),
@@ -498,6 +615,64 @@ def test_find_mdx_unsafe_reports_unsafe_prose(text, expected):
         "Released <span>in\n2024. It</span> ships.\n",
         # Tables: tags closed within a row are fine.
         "| <span>a</span> | b |\n| --- | --- |\n| c | <b>d</b> |\n",
+        # ``===`` or ``--`` leaving a blockquote or list item continues the paragraph.
+        "> a <b>\n===\nc</b>\n",
+        "- a <b>\n--\nc</b>\n",
+        "- a\n  - b <b>\n  ==\n  c</b>\n",
+        # An escaped "<" starts no autolink.
+        "a \\<https://x.y> <b>c</b>\n",
+        # The same blockquote: a lone ">", or a lazy line inside a paragraph.
+        "> <div>\n>\n> </div>\n",
+        "> <div>\n> x\ny\n> </div>\n",
+        # A fence holding shorter fences, or fences of the other character.
+        "````md\n<b\n```\n<i\n```\n````\n",
+        "```js\n~~~\n</>\n",
+        # A bare URL ends before a trailing entity: the "*" after it closes the emphasis.
+        "*see https://x/a&amp;* <b>c</b>\n",
+        # A bare URL after an escaped "[": its "*" is no emphasis.
+        "x \\[https://x/a*b <b>c*</b>\n",
+        # A fence less indented than the list ends it: the tag after it is in the document.
+        "- a\n\n```\nx\n```\n  <div>\nx\n</div>\n",
+        # A tab after a list marker runs to the next tab stop.
+        "-\t<div>\n\n\tx\n\n\t</div>\n",
+        "1.\t<div>\n\n\tx\n\n\t</div>\n",
+        # "2024." after text cannot start a list: the code span goes on.
+        "Text\n2024. It `a\n2. <b> x`\n",
+        # ``:::note Title`` is a line of text on this site (future.v4), not an admonition.
+        ":::note `a\n<b> c` d\n:::\n",
+        # A link definition in a list item or a blockquote, or with its title on the next line.
+        "- [x]: <a b>\n",
+        "> [x]: <a b>\n",
+        '[x]: <a b>\n"t"\n',
+        # A list marker has at most 9 digits: this is text, not a heading in an item.
+        "1234567890. # a <\nb\n",
+        # Web URLs Docusaurus parses.
+        "see https://x.y:8080/a and [b](https://u@x.y/p)\n",
+        "[a](http:///x) and <https:///x>\n",
+        # Void tags the sanitizer closes: a quoted ">", or a tag over lines.
+        '<img alt="a>b" src="x.png">\n',
+        '<img\n  src="a.png">\n',
+        # A fence in a blockquote.
+        "> ```\n> <b\n> ```\n",
+        # A fence on a list marker.
+        "- ```\n  <b\n  ```\n",
+        # An empty item and a blank line end the list: the fence after it runs to the end.
+        "-\n\n\t```\n<\n",
+        # Not a bare URL: no domain after //.
+        "see http://> z\n",
+        # A deeper "> " inside a fenced block is code.
+        "```\n> ```\n<b\n```\n",
+        # Link reference definitions: a target in <> is no tag.
+        "[x]: <a b>\r\n",
+        "[x]: <a b>\n",
+        '[x]: <a b> "t"\n[y]: https://e.com\ntext <b>x</b>\n',
+        # An escaped backtick ending the text.
+        "a \\`",
+        # A nested item in between: the tag still closes in its own item.
+        "- <b>\n  - x\n  </b>\n",
+        "- <details>\n  <summary>s</summary>\n\n  x\n  </details>\n- b\n",
+        # An escaped backslash: the backtick opens a code span.
+        "\\\\` <=\n`code`\n",
     ],
 )
 def test_find_mdx_unsafe_accepts_safe_prose(text):
@@ -530,6 +705,13 @@ def test_find_mdx_unsafe_accepts_safe_prose(text):
         ("<!--" * 10000 + "\n", ["README.md:1: unclosed HTML comment"]),
         # Many code spans in a document with many admonitions.
         ("x `a` " * 8000 + "\n\n" + ":::note\nx\n:::\n" * 2000, []),
+        # A URL with a very long port.
+        (
+            "see https://x.y:" + "9" * 8000 + " z\n",
+            ["README.md:1: URL Docusaurus cannot parse: 'https://x.y:" + "9" * 8000 + "'"],
+        ),
+        # Many void tags split over lines.
+        ('<img\n src="a">\n' * 4000, []),
     ],
     ids=[
         "placeholder",
@@ -537,6 +719,8 @@ def test_find_mdx_unsafe_accepts_safe_prose(text):
         "repeated-equals",
         "unclosed-comments",
         "spans-and-admonitions",
+        "long-port",
+        "split-void-tags",
     ],
 )
 def test_find_mdx_unsafe_is_fast_on_long_lines(text, expected):
